@@ -559,8 +559,13 @@ mod tests {
         assert_eq!(dumb.color, ColorDepth::Mono);
         assert_eq!(dumb.resolve(RendererChoice::Auto, ColorChoice::Auto).0, RenderMode::Ascii);
         let no_locale = caps(&[("TERM", "xterm-256color"), ("LANG", "C")], None);
-        assert!(!no_locale.unicode);
-        assert_eq!(no_locale.resolve(RendererChoice::Auto, ColorChoice::Auto).0, RenderMode::Ascii);
+        if cfg!(windows) {
+            // Windows consoles handle Unicode whatever the locale variables say.
+            assert!(no_locale.unicode);
+        } else {
+            assert!(!no_locale.unicode);
+            assert_eq!(no_locale.resolve(RendererChoice::Auto, ColorChoice::Auto).0, RenderMode::Ascii);
+        }
         let linux = caps(&[("TERM", "linux")], None);
         assert_eq!(linux.color, ColorDepth::Ansi16);
         let (mode, _, note) = linux.resolve(RendererChoice::Sixel, ColorChoice::Auto);
