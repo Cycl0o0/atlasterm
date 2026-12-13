@@ -225,11 +225,12 @@ async fn http_errors_are_mapped() {
 
 #[tokio::test]
 async fn network_failure_is_reported_without_url() {
-    // Nothing listens on this port.
+    // Nothing listens on this port. Windows retries a refused connection for
+    // about two seconds before failing, so the timeout must be longer.
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let client = MapboxClient::with_base_url(
         AccessToken::parse(TOKEN).unwrap(),
-        Duration::from_secs(2),
+        Duration::from_secs(10),
         &format!("http://127.0.0.1:{port}"),
     )
     .unwrap();
