@@ -1,0 +1,98 @@
+# Testing guide
+
+```sh
+cargo test --all-targets          # everything that needs no network or daemon
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+The test suite never contacts Mapbox. HTTP is served by
+[wiremock](https://crates.io/crates/wiremock) mock servers on `127.0.0.1`,
+with fixtures in `tests/fixtures/` that are trimmed copies of real API
+responses. Mocks exist only in tests; the production code paths are the ones
+exercised.
+
+## What is covered
+
+| Area | Where |
+|---|---|
+| Coordinate parsing, formatting, DMS | `src/utils/coords.rs` |
+| Distances, durations, units, truncation | `src/utils/format.rs` |
+| Geodesic distance, bearing, destination, bounding boxes | `src/utils/geodesy.rs` |
+| Configuration defaults, parsing, validation, round trip, token file lookup | `src/config/mod.rs` |
+| Token format, redaction, token files | `src/api/mapbox/token.rs` |
+| API response parsing (geocoding, search, directions, tilequery) | `src/api/*/mod.rs` with fixtures |
+| API clients over HTTP, error mapping (401, 403, 404, 429, 5xx), timeouts, invalid JSON, network failure | `tests/api_mock.rs` |
+| Web Mercator projection, tile addressing, wrapping | `src/map/projection.rs` |
+| Viewport, screen/geo conversion, zoom anchoring, fitting | `src/map/viewport.rs` |
+| Tile assembly: 1:1 copy across tile seams, ancestors, wrap, poles, resampling | `src/map/compose.rs` |
+| Disk cache: storage, expiry, corruption, eviction | `src/map/cache.rs` |
+| Tile downloads, validation, deduplication, cache reuse, cancellation, failures | `tests/tiles.rs` |
+| Rasterization, color quantization | `src/map/raster.rs`, `src/map/renderer.rs` |
+| Vector tile decoding (points, lines, polygons, values, malformed data) | `src/map/mvt.rs` |
+| ASCII map: roads, water, labels, label placement at the edges, road glyphs | `src/map/ascii.rs` |
+| kitty / iTerm2 / Sixel encoding (decoded back and compared) | `src/map/graphics.rs` |
+| Terminal capability detection, query answers, refusal of unsupported protocols (Terminal.app, Linux console) | `src/map/caps.rs` |
+| Core Location helper protocol | `src/geolocation/macos.rs` |
+| Address of the current position: precise fixes only, rate limit, display | `tests/position_address.rs` |
+| NMEA parsing and checksums, fix assembly | `src/geolocation/nmea.rs` |
+| NMEA receiver on a real pseudo-terminal serial port (Linux) | `tests/geolocation.rs` |
+| gpsd protocol parsing and a gpsd server conversation | `src/geolocation/gpsd.rs`, `tests/geolocation.rs` |
+| IP positioning, manual provider, provider errors | `src/geolocation/*.rs` |
+| Route planner (unsupported modes, mode mismatch) and route geometry | `src/routing/mod.rs`, `src/api/directions/mod.rs` |
+| Business search radius filtering | `src/places/mod.rs`, `tests/api_mock.rs` |
+| Favorites and atomic writes | `src/storage/mod.rs` |
+| Command line: help, version, errors, invalid arguments and tokens | `src/cli.rs`, `tests/cli.rs` |
+| Interface at many terminal sizes (including too small), every view, keyboard, mouse, settings persistence | `tests/ui.rs` |
+
+`tests/live_daemons.rs` contains tests against real gpsd and GeoClue
+daemons. They are ignored by default.
+
+## Running the daemon tests in a container
+
+The following, run in a Debian container (`gpsd gpsd-clients geoclue-2.0
+dbus python3` installed, the source in `/src`), starts real daemons and runs
+the ignored tests:
+
+```sh
+# gpsd, replaying a generated NMEA log with gpsfake
+python3 - > /tmp/track.nmea <<'EOF'
+import functools
+def s(b): return "$%s*%02X" % (b, functools.reduce(lambda a, c: a ^ ord(c), b, 0))
+for i in range(40):
+    t = "1200%02d.00" % i
+    print(s(f"GPGGA,{t},4450.268,N,00034.752,W,1,09,0.8,17.0,M,49.0,M,,"))
+    print(s(f"GPRMC,{t},A,4450.268,N,00034.752,W,000.5,090.0,131226,,,A"))
+EOF
+gpsfake -q -c 0.1 -P 2947 /tmp/track.nmea &
+ATLASTERM_TEST_GPSD=127.0.0.1:2947 ATLASTERM_TEST_EXPECT=44.8378,-0.5792 \
+  cargo test --test live_daemons -- --ignored gpsd_daemon
+
+# GeoClue with its static source and the demo agent
+mkdir -p /run/dbus && dbus-daemon --system --fork
+printf '44.8378\n-0.5792\n17\n10\n' > /etc/geolocation
+cat /src/packaging/linux/geoclue-atlasterm.conf >> /etc/geoclue/geoclue.conf
+runuser -u geoclue -- /usr/libexec/geoclue &
+/usr/libexec/geoclue-2.0/demos/agent &
+ATLASTERM_TEST_EXPECT=44.8378,-0.5792 \
+  cargo test --test live_daemons -- --ignored geoclue_daemon
+```
+
+## Manual checks
+
+Things the automated tests cannot see:
+
+- **Rendering in real terminals.** Run `atlasterm --location 44.8378,-0.5792`
+  with each renderer (`--renderer kitty|iterm2|sixel|halfblock|ascii`) and
+  color depth (`--color truecolor|256|16|none`), pan across tile borders,
+  zoom in and out, resize the window, open every view.
+- **Live Mapbox data.** `atlasterm --geocode "Eiffel Tower"` and
+  `atlasterm --reverse-geocode 44.8378,-0.5792` with a real token; in the
+  interface, a search, a business search, a point selection and a route.
+- **Location hardware and services.** A GNSS receiver through gpsd and
+  directly (NMEA); GeoClue on a desktop; Core Location on macOS (the
+  permission dialog on first use, then a fix and its address); Windows
+  Location on Windows (with location access on and off).
+- **Terminals without image support.** In Terminal.app, `--renderer sixel`
+  must give half blocks with a message and no escape sequences printed on
+  the screen, also when Sixel is chosen in the settings.

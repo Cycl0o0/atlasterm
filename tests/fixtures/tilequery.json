@@ -1,0 +1,392 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": 13410523622966,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5792,
+     44.8378
+    ]
+   },
+   "properties": {
+    "type": "commercial_area",
+    "class": "commercial_area",
+    "tilequery": {
+     "distance": 0,
+     "geometry": "polygon",
+     "layer": "landuse"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5792,
+     44.8378
+    ]
+   },
+   "properties": {
+    "ele": 0,
+    "index": -1,
+    "tilequery": {
+     "distance": 0,
+     "geometry": "polygon",
+     "layer": "contour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 2,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5792,
+     44.8378
+    ]
+   },
+   "properties": {
+    "ele": 10,
+    "index": 1,
+    "tilequery": {
+     "distance": 0,
+     "geometry": "polygon",
+     "layer": "contour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1203269,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5791896103688146,
+     44.83774516992332
+    ]
+   },
+   "properties": {
+    "underground": "false",
+    "extrude": "true",
+    "height": 7.7,
+    "iso_3166_2": "FR-NAQ",
+    "min_height": 0,
+    "type": "building",
+    "iso_3166_1": "FR",
+    "tilequery": {
+     "distance": 6.148271861675204,
+     "geometry": "polygon",
+     "layer": "building"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1971712461,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5792235776174266,
+     44.8379211378533
+    ]
+   },
+   "properties": {
+    "iso_3166_1": "FR",
+    "len": 830,
+    "iso_3166_2": "FR-NAQ",
+    "oneway": "false",
+    "type": "footway",
+    "structure": "none",
+    "class": "path",
+    "tilequery": {
+     "distance": 13.590249949140551,
+     "geometry": "linestring",
+     "layer": "road"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 79980833,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5789974118065686,
+     44.837819511703174
+    ]
+   },
+   "properties": {
+    "iso_3166_2": "FR-NAQ",
+    "underground": "false",
+    "min_height": 0,
+    "type": "building:part",
+    "building_id": 1203269,
+    "extrude": "true",
+    "iso_3166_1": "FR",
+    "height": 3,
+    "tilequery": {
+     "distance": 16.1649947646651,
+     "geometry": "polygon",
+     "layer": "building"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1396093721,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5791278183460236,
+     44.837662182897816
+    ]
+   },
+   "properties": {
+    "surface": "paved",
+    "iso_3166_1": "FR",
+    "len": 0,
+    "iso_3166_2": "FR-NAQ",
+    "oneway": "false",
+    "type": "pedestrian",
+    "structure": "none",
+    "class": "pedestrian",
+    "tilequery": {
+     "distance": 16.34422854780094,
+     "geometry": "polygon",
+     "layer": "road"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1941164531,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5791278183460236,
+     44.837662182897816
+    ]
+   },
+   "properties": {
+    "iso_3166_1": "FR",
+    "iso_3166_2": "FR-NAQ",
+    "type": "fence",
+    "class": "fence",
+    "tilequery": {
+     "distance": 16.34422854780094,
+     "geometry": "linestring",
+     "layer": "structure"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 79979022,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5791640827274591,
+     44.83761343163411
+    ]
+   },
+   "properties": {
+    "underground": "false",
+    "extrude": "true",
+    "height": 9.3,
+    "iso_3166_2": "FR-NAQ",
+    "min_height": 0,
+    "type": "public",
+    "iso_3166_1": "FR",
+    "tilequery": {
+     "distance": 20.926522141972193,
+     "geometry": "polygon",
+     "layer": "building"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1854643901,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5790272355079651,
+     44.83763840821442
+    ]
+   },
+   "properties": {
+    "surface": "paved",
+    "iso_3166_1": "FR",
+    "len": 40,
+    "iso_3166_2": "FR-NAQ",
+    "type": "service:parking_aisle",
+    "name_script": "Latin",
+    "oneway": "false",
+    "structure": "none",
+    "class": "service",
+    "name": "Pl. Rohan",
+    "tilequery": {
+     "distance": 22.56281201600121,
+     "geometry": "linestring",
+     "layer": "road"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1941290131,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5789239704608917,
+     44.837682153624286
+    ]
+   },
+   "properties": {
+    "iso_3166_1": "FR",
+    "iso_3166_2": "FR-NAQ",
+    "type": "bollard",
+    "class": "gate",
+    "tilequery": {
+     "distance": 25.453488173813895,
+     "geometry": "linestring",
+     "layer": "structure"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 84804901590,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5789132416248322,
+     44.837683104611074
+    ]
+   },
+   "properties": {
+    "category_zh-Hans": "信息板",
+    "iso_3166_2": "FR-NAQ",
+    "iso_3166_1": "FR",
+    "filterrank": 5,
+    "maki": "information",
+    "sizerank": 16,
+    "type": "Board",
+    "name_script": "Latin",
+    "category_en": "Information Board",
+    "class": "visitor_amenities",
+    "name": "Place Rohan",
+    "tilequery": {
+     "distance": 26.1318736251005,
+     "geometry": "point",
+     "layer": "poi_label"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 37325960360,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.578942745923996,
+     44.83794842931579
+    ]
+   },
+   "properties": {
+    "iso_3166_1": "FR",
+    "iso_3166_2": "FR-NAQ",
+    "type": "main",
+    "class": "entrance",
+    "tilequery": {
+     "distance": 26.188646925152955,
+     "geometry": "point",
+     "layer": "structure"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 85878073090,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.579168051481247,
+     44.837565182127946
+    ]
+   },
+   "properties": {
+    "name_script": "Latin",
+    "maki": "marker",
+    "iso_3166_2": "FR-NAQ",
+    "sizerank": 16,
+    "type": "Government",
+    "filterrank": 5,
+    "iso_3166_1": "FR",
+    "class": "general",
+    "name": "Direction générale des affaires culturelles",
+    "tilequery": {
+     "distance": 26.216761520505184,
+     "geometry": "point",
+     "layer": "poi_label"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 19606538970,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5789293348789215,
+     44.83795033128055
+    ]
+   },
+   "properties": {
+    "iso_3166_1": "FR",
+    "iso_3166_2": "FR-NAQ",
+    "type": "yes",
+    "class": "entrance",
+    "tilequery": {
+     "distance": 27.150106618394513,
+     "geometry": "point",
+     "layer": "structure"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 11607525041,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.5788557648849348,
+     44.83783446735944
+    ]
+   },
+   "properties": {
+    "surface": "paved",
+    "iso_3166_1": "FR",
+    "len": 30,
+    "iso_3166_2": "FR-NAQ",
+    "type": "footway",
+    "name_script": "Latin",
+    "oneway": "false",
+    "structure": "none",
+    "class": "path",
+    "name": "Rue de l'Hôtel de Ville",
+    "tilequery": {
+     "distance": 27.487297462459804,
+     "geometry": "linestring",
+     "layer": "road"
+    }
+   }
+  }
+ ]
+}

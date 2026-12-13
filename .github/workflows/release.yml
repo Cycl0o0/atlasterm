@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Publishes a GitHub release when a tag vX.Y.Z is pushed. Nothing is
+# published unless formatting, Clippy, the tests and every required build
+# succeed.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    name: Version check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag, Cargo.toml and CHANGELOG.md agree
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+
+  linux:
+    name: Linux ${{ matrix.target }}
+    needs: [ci, version]
+    strategy:
+      matrix:
+        include:
+          # Ubuntu 22.04 runners: binaries work with glibc 2.35 and later.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+      - name: Build
+        run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Archive
+        shell: bash
+        run: |
+          name="atlasterm-$GITHUB_REF_NAME-${{ matrix.target }}"
+          mkdir -p dist "$name"
+          cp "target/${{ matrix.target }}/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+          cp packaging/linux/atlasterm.desktop packaging/linux/geoclue-atlasterm.conf "$name/"
+          tar -czf "dist/$name.tar.gz" "$name"
+      - name: Debian package
+        run: |
+          cargo deb --no-build --target ${{ matrix.target }} --output dist/
+      - name: RPM package
+        run: |
+          cargo generate-rpm --target ${{ matrix.target }} --output dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS (Apple silicon, Intel, universal)
+    needs: [ci, version]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build
+        run: |
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+      - name: Universal binary
+        run: |
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/atlasterm \
+            target/aarch64-apple-darwin/release/atlasterm \
+            target/x86_64-apple-darwin/release/atlasterm
+          # Ad-hoc signature (required on Apple silicon after lipo).
+          codesign --force --sign - target/universal-apple-darwin/release/atlasterm
+          lipo -info target/universal-apple-darwin/release/atlasterm
+      - name: Archives
+        run: |
+          mkdir -p dist
+          for target in aarch64-apple-darwin x86_64-apple-darwin universal-apple-darwin; do
+            name="atlasterm-$GITHUB_REF_NAME-$target"
+            mkdir -p "$name"
+            cp "target/$target/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+            tar -czf "dist/$name.tar.gz" "$name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows ${{ matrix.target }}
+    needs: [ci, version]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            experimental: false
+          # Cross-compiled from x86-64; published when it builds.
+          - target: aarch64-pc-windows-msvc
+            experimental: true
+    runs-on: windows-2022
+    continue-on-error: ${{ matrix.experimental }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Archive and portable executable
+        shell: pwsh
+        run: |
+          $name = "atlasterm-$env:GITHUB_REF_NAME-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path dist, $name | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/atlasterm.exe", README.md, LICENSE, CHANGELOG.md, mapbox.api.example -Destination $name
+          Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
+          Copy-Item "target/${{ matrix.target }}/release/atlasterm.exe" "dist/$name.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Release notes
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          {
+            awk -v v="$version" '/^## \[/ { p = index($0, "[" v "]") > 0; next } p' CHANGELOG.md
+            echo
+            echo "### Downloads"
+            echo
+            echo "- Linux: \`.tar.gz\`, \`.deb\` and \`.rpm\` for x86-64 and ARM64 (glibc 2.35 or later)."
+            echo "- macOS: \`.tar.gz\` for Apple silicon, Intel and a universal binary."
+            echo "- Windows: \`.zip\` and portable \`.exe\` for x86-64 (and ARM64 when listed)."
+            echo
+            echo "Verify downloads with \`sha256sum -c SHA256SUMS\`. A Mapbox access token is required; see the README."
+          } > notes.md
+          cat notes.md
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "AtlasTerm $GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --verify-tag \
+            dist/*

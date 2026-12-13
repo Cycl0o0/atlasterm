@@ -1,0 +1,251 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "dXJuOm1ieGFkcjplNTVhNTJmYi1jODQwLTQ2ZDYtYjhiYS1lYjZlYjg1ZTI2Mjc",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.579104,
+     44.837535
+    ]
+   },
+   "properties": {
+    "mapbox_id": "dXJuOm1ieGFkcjplNTVhNTJmYi1jODQwLTQ2ZDYtYjhiYS1lYjZlYjg1ZTI2Mjc",
+    "feature_type": "address",
+    "full_address": "6 Place Rohan, 33000 Bordeaux, France",
+    "name": "6 Place Rohan",
+    "coordinates": {
+     "longitude": -0.579104,
+     "latitude": 44.837535,
+     "accuracy": "point"
+    },
+    "place_formatted": "33000 Bordeaux, France",
+    "context": {
+     "address": {
+      "mapbox_id": "dXJuOm1ieGFkcjplNTVhNTJmYi1jODQwLTQ2ZDYtYjhiYS1lYjZlYjg1ZTI2Mjc",
+      "address_number": "6",
+      "street_name": "Place Rohan",
+      "name": "6 Place Rohan"
+     },
+     "street": {
+      "mapbox_id": "dXJuOm1ieGFkci1zdHI6ZTU1YTUyZmItYzg0MC00NmQ2LWI4YmEtZWI2ZWI4NWUyNjI3",
+      "name": "Place Rohan"
+     },
+     "neighborhood": {
+      "mapbox_id": "dXJuOm1ieHBsYzpBZWNzVFE",
+      "name": "Hôtel de Ville-Quinconces"
+     },
+     "postcode": {
+      "mapbox_id": "postcode.3026553408875552",
+      "name": "33000"
+     },
+     "place": {
+      "mapbox_id": "dXJuOm1ieHBsYzpBZUtvVFE",
+      "name": "Bordeaux"
+     },
+     "region": {
+      "mapbox_id": "dXJuOm1ieHBsYzpoRTA",
+      "name": "Gironde",
+      "region_code": "33"
+     },
+     "country": {
+      "mapbox_id": "dXJuOm1ieHBsYzpJazA",
+      "name": "France",
+      "country_code": "FR"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "dXJuOm1ieHBsYzpBZWNzVFE",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.570681,
+     44.840115
+    ]
+   },
+   "properties": {
+    "mapbox_id": "dXJuOm1ieHBsYzpBZWNzVFE",
+    "feature_type": "neighborhood",
+    "full_address": "Hôtel de Ville-Quinconces, Bordeaux, Gironde, France",
+    "name": "Hôtel de Ville-Quinconces",
+    "coordinates": {
+     "longitude": -0.570681,
+     "latitude": 44.840115
+    },
+    "place_formatted": "Bordeaux, Gironde, France",
+    "context": {
+     "postcode": {
+      "mapbox_id": "postcode.3026553408875552",
+      "name": "33000"
+     },
+     "place": {
+      "mapbox_id": "dXJuOm1ieHBsYzpBZUtvVFE",
+      "name": "Bordeaux"
+     },
+     "region": {
+      "mapbox_id": "dXJuOm1ieHBsYzpoRTA",
+      "name": "Gironde",
+      "region_code": "33"
+     },
+     "country": {
+      "mapbox_id": "dXJuOm1ieHBsYzpJazA",
+      "name": "France",
+      "country_code": "FR"
+     },
+     "neighborhood": {
+      "mapbox_id": "dXJuOm1ieHBsYzpBZWNzVFE",
+      "name": "Hôtel de Ville-Quinconces"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "postcode.3026553408875552",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.579058,
+     44.837286
+    ]
+   },
+   "properties": {
+    "mapbox_id": "postcode.3026553408875552",
+    "feature_type": "postcode",
+    "full_address": "33000, Bordeaux, Gironde, France",
+    "name": "33000",
+    "coordinates": {
+     "longitude": -0.579058,
+     "latitude": 44.837286
+    },
+    "place_formatted": "Bordeaux, Gironde, France",
+    "context": {
+     "place": {
+      "mapbox_id": "dXJuOm1ieHBsYzpBZUtvVFE",
+      "name": "Bordeaux"
+     },
+     "region": {
+      "mapbox_id": "dXJuOm1ieHBsYzpoRTA",
+      "name": "Gironde",
+      "region_code": "33"
+     },
+     "country": {
+      "mapbox_id": "dXJuOm1ieHBsYzpJazA",
+      "name": "France",
+      "country_code": "FR"
+     },
+     "postcode": {
+      "mapbox_id": "postcode.3026553408875552",
+      "name": "33000"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "dXJuOm1ieHBsYzpBZUtvVFE",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.570681,
+     44.840115
+    ]
+   },
+   "properties": {
+    "mapbox_id": "dXJuOm1ieHBsYzpBZUtvVFE",
+    "feature_type": "place",
+    "full_address": "Bordeaux, Gironde, France",
+    "name": "Bordeaux",
+    "coordinates": {
+     "longitude": -0.570681,
+     "latitude": 44.840115
+    },
+    "place_formatted": "Gironde, France",
+    "context": {
+     "region": {
+      "mapbox_id": "dXJuOm1ieHBsYzpoRTA",
+      "name": "Gironde",
+      "region_code": "33"
+     },
+     "country": {
+      "mapbox_id": "dXJuOm1ieHBsYzpJazA",
+      "name": "France",
+      "country_code": "FR"
+     },
+     "place": {
+      "mapbox_id": "dXJuOm1ieHBsYzpBZUtvVFE",
+      "name": "Bordeaux"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "dXJuOm1ieHBsYzpoRTA",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -0.580036,
+     44.841225
+    ]
+   },
+   "properties": {
+    "mapbox_id": "dXJuOm1ieHBsYzpoRTA",
+    "feature_type": "region",
+    "full_address": "Gironde, France",
+    "name": "Gironde",
+    "coordinates": {
+     "longitude": -0.580036,
+     "latitude": 44.841225
+    },
+    "place_formatted": "France",
+    "context": {
+     "country": {
+      "mapbox_id": "dXJuOm1ieHBsYzpJazA",
+      "name": "France",
+      "country_code": "FR"
+     },
+     "region": {
+      "mapbox_id": "dXJuOm1ieHBsYzpoRTA",
+      "name": "Gironde",
+      "region_code": "33"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "dXJuOm1ieHBsYzpJazA",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2.618787,
+     47.824905
+    ]
+   },
+   "properties": {
+    "mapbox_id": "dXJuOm1ieHBsYzpJazA",
+    "feature_type": "country",
+    "full_address": "France",
+    "name": "France",
+    "coordinates": {
+     "longitude": 2.618787,
+     "latitude": 47.824905
+    },
+    "context": {
+     "country": {
+      "mapbox_id": "dXJuOm1ieHBsYzpJazA",
+      "name": "France",
+      "country_code": "FR"
+     }
+    }
+   }
+  }
+ ],
+ "attribution": "NOTICE: © 2026 Mapbox and its suppliers. All rights reserved. Use of this data is subject to the Mapbox Terms of Service (https://www.mapbox.com/about/maps/). This response and the information it contains may not be retained."
+}

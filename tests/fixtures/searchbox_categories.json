@@ -1,0 +1,41 @@
+{
+ "listItems": [
+  {
+   "canonical_id": "food_and_drink",
+   "icon": "fast-food",
+   "name": "Food and Drink",
+   "version": "1181:e6f6b45746d608d830eb095f2f0bd10c75954b3a",
+   "uuid": "35ab72ca-3803-4e93-b859-895519e9e81c"
+  },
+  {
+   "canonical_id": "restaurant",
+   "icon": "restaurant",
+   "name": "Restaurant",
+   "version": "1181:e6f6b45746d608d830eb095f2f0bd10c75954b3a",
+   "uuid": "546e5ded-efb6-488a-8789-94c0e3d6aaa7"
+  },
+  {
+   "canonical_id": "cafe",
+   "icon": "cafe",
+   "name": "Café",
+   "version": "1181:e6f6b45746d608d830eb095f2f0bd10c75954b3a",
+   "uuid": "bf853773-2e1d-423d-9cc6-382ea0cdd5d7"
+  },
+  {
+   "canonical_id": "pharmacy",
+   "icon": "pharmacy",
+   "name": "Pharmacy",
+   "version": "1181:e6f6b45746d608d830eb095f2f0bd10c75954b3a",
+   "uuid": "e51b1fcd-f00b-4948-b28c-b5f3e5f45667"
+  },
+  {
+   "canonical_id": "hotel",
+   "icon": "lodging",
+   "name": "Hotel",
+   "version": "1181:e6f6b45746d608d830eb095f2f0bd10c75954b3a",
+   "uuid": "7a032507-b9ca-46bb-b432-03225f0df762"
+  }
+ ],
+ "attribution": "© 2026 Mapbox and its suppliers. All rights reserved. Use of this data is subject to the Mapbox Terms of Service. (https://www.mapbox.com/about/maps/)",
+ "version": "1181:e6f6b45746d608d830eb095f2f0bd10c75954b3a"
+}

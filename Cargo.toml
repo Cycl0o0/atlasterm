@@ -1,0 +1,107 @@
+[package]
+name = "atlasterm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+authors = ["Cycl0o0"]
+description = "AtlasTerm: a terminal-based interactive mapping and navigation application"
+license = "AGPL-3.0-only"
+readme = "README.md"
+repository = "https://github.com/Cycl0o0/atlasterm"
+keywords = ["map", "tui", "mapbox", "gps", "navigation"]
+categories = ["command-line-utilities", "science::geo"]
+include = [
+    "/src",
+    "/tests",
+    "/packaging",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/LICENSE",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/mapbox.api.example",
+]
+
+[[bin]]
+name = "atlasterm"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+dirs = "7"
+flate2 = "1"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+geo = { version = "0.34", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+jiff = "1"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "json", "query", "gzip", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serialport = { version = "4.10", default-features = false }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
+unicode-width = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSError", "NSObject"] }
+objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate", "CLError"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = ["Devices_Geolocation", "Foundation"] }
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"
+wiremock = "0.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[package.metadata.deb]
+maintainer = "Cycl0o0"
+copyright = "2026, Cycl0o0"
+license-file = ["LICENSE", "4"]
+extended-description = """\
+AtlasTerm is a terminal-based interactive mapping and navigation application. \
+It renders Mapbox raster tiles in the terminal, and provides geocoding, \
+reverse geocoding, business discovery, routing and GPS (gpsd, NMEA, GeoClue) support."""
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/atlasterm", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/atlasterm/README.md", "644"],
+    ["mapbox.api.example", "usr/share/doc/atlasterm/mapbox.api.example", "644"],
+    ["packaging/linux/atlasterm.desktop", "usr/share/applications/atlasterm.desktop", "644"],
+    ["packaging/linux/geoclue-atlasterm.conf", "usr/share/doc/atlasterm/geoclue-atlasterm.conf", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Terminal mapping and navigation application"
+license = "AGPL-3.0-only"
+assets = [
+    { source = "target/release/atlasterm", dest = "/usr/bin/atlasterm", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/atlasterm/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/atlasterm/LICENSE", mode = "644", doc = true },
+    { source = "mapbox.api.example", dest = "/usr/share/doc/atlasterm/mapbox.api.example", mode = "644", doc = true },
+    { source = "packaging/linux/atlasterm.desktop", dest = "/usr/share/applications/atlasterm.desktop", mode = "644" },
+    { source = "packaging/linux/geoclue-atlasterm.conf", dest = "/usr/share/doc/atlasterm/geoclue-atlasterm.conf", mode = "644", doc = true },
+]

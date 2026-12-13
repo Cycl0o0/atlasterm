@@ -1,0 +1,404 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "coordinates": [
+     -0.57908456,
+     44.8384861
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "name": "Remparts Café",
+    "mapbox_id": "dXJuOm1ieHBvaTo0NTM1MzI2Zi1kZDU5LTQ4M2ItODczMS02OWMwMGY5OTQ0MmM",
+    "feature_type": "poi",
+    "address": "75 Rue des Remparts",
+    "full_address": "75 Rue des Remparts, 33000 Bordeaux, France",
+    "place_formatted": "33000 Bordeaux, France",
+    "context": {
+     "country": {
+      "name": "France",
+      "country_code": "FR"
+     },
+     "postcode": {
+      "id": "dXJuOm1ieHBsYzo3ZzVO",
+      "name": "33000"
+     },
+     "place": {
+      "id": "dXJuOm1ieHBsYzpBZUtvVFE",
+      "name": "Bordeaux"
+     },
+     "neighborhood": {
+      "id": "dXJuOm1ieHBsYzpBZWNzVFE",
+      "name": "Hôtel de Ville-Quinconces"
+     },
+     "address": {
+      "name": "75 Rue des Remparts",
+      "address_number": "75",
+      "street_name": "Rue des Remparts"
+     },
+     "street": {
+      "name": "Rue des Remparts"
+     }
+    },
+    "coordinates": {
+     "latitude": 44.8384861,
+     "longitude": -0.57908456
+    },
+    "maki": "cafe",
+    "poi_category": [
+     "café",
+     "coffee",
+     "coffee shop",
+     "food",
+     "food and drink"
+    ],
+    "poi_category_ids": [
+     "cafe",
+     "coffee",
+     "coffee_shop",
+     "food",
+     "food_and_drink"
+    ],
+    "metadata": {
+     "phone": "+33556814429",
+     "website": "https://m.facebook.com/p/Remparts-Caf%C3%A9-100063859968647/",
+     "open_hours": {
+      "periods": [
+       {
+        "open": {
+         "day": 1,
+         "time": "0830"
+        },
+        "close": {
+         "day": 1,
+         "time": "1930"
+        }
+       },
+       {
+        "open": {
+         "day": 2,
+         "time": "0830"
+        },
+        "close": {
+         "day": 2,
+         "time": "1930"
+        }
+       },
+       {
+        "open": {
+         "day": 3,
+         "time": "0830"
+        },
+        "close": {
+         "day": 3,
+         "time": "1930"
+        }
+       },
+       {
+        "open": {
+         "day": 4,
+         "time": "0830"
+        },
+        "close": {
+         "day": 4,
+         "time": "1930"
+        }
+       },
+       {
+        "open": {
+         "day": 5,
+         "time": "0830"
+        },
+        "close": {
+         "day": 5,
+         "time": "1930"
+        }
+       },
+       {
+        "open": {
+         "day": 6,
+         "time": "0830"
+        },
+        "close": {
+         "day": 6,
+         "time": "1930"
+        }
+       }
+      ]
+     }
+    },
+    "distance": 77
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "coordinates": [
+     -0.57858019,
+     44.83855107
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "name": "SIP Coffee Bar",
+    "mapbox_id": "dXJuOm1ieHBvaTo5ZDE5ZTc2MS05ZmNmLTQ5NzEtYmQwMy00ZmZkYTA1Y2IxMGM",
+    "feature_type": "poi",
+    "address": "69 Bis Rue des Trois-Conils",
+    "full_address": "69 Bis Rue des Trois-Conils, 33000 Bordeaux, France",
+    "place_formatted": "33000 Bordeaux, France",
+    "context": {
+     "country": {
+      "name": "France",
+      "country_code": "FR"
+     },
+     "postcode": {
+      "id": "dXJuOm1ieHBsYzo3ZzVO",
+      "name": "33000"
+     },
+     "place": {
+      "id": "dXJuOm1ieHBsYzpBZUtvVFE",
+      "name": "Bordeaux"
+     },
+     "neighborhood": {
+      "id": "dXJuOm1ieHBsYzpBZWNzVFE",
+      "name": "Hôtel de Ville-Quinconces"
+     },
+     "address": {
+      "name": "69 Bis Rue des Trois-Conils",
+      "address_number": "69 bis",
+      "street_name": "Rue des Trois-Conils"
+     },
+     "street": {
+      "name": "Rue des Trois-Conils"
+     }
+    },
+    "coordinates": {
+     "latitude": 44.83855107,
+     "longitude": -0.57858019
+    },
+    "maki": "cafe",
+    "poi_category": [
+     "café",
+     "food",
+     "food and drink"
+    ],
+    "poi_category_ids": [
+     "cafe",
+     "food",
+     "food_and_drink"
+    ],
+    "metadata": {
+     "phone": "+33981919180",
+     "website": "http://sip-coffee-bar.com/",
+     "open_hours": {
+      "periods": [
+       {
+        "open": {
+         "day": 0,
+         "time": "0930"
+        },
+        "close": {
+         "day": 0,
+         "time": "1700"
+        }
+       },
+       {
+        "open": {
+         "day": 1,
+         "time": "0830"
+        },
+        "close": {
+         "day": 1,
+         "time": "1700"
+        }
+       },
+       {
+        "open": {
+         "day": 2,
+         "time": "0830"
+        },
+        "close": {
+         "day": 2,
+         "time": "1700"
+        }
+       },
+       {
+        "open": {
+         "day": 3,
+         "time": "0830"
+        },
+        "close": {
+         "day": 3,
+         "time": "1700"
+        }
+       },
+       {
+        "open": {
+         "day": 4,
+         "time": "0830"
+        },
+        "close": {
+         "day": 4,
+         "time": "1700"
+        }
+       },
+       {
+        "open": {
+         "day": 5,
+         "time": "0830"
+        },
+        "close": {
+         "day": 5,
+         "time": "1700"
+        }
+       },
+       {
+        "open": {
+         "day": 6,
+         "time": "0930"
+        },
+        "close": {
+         "day": 6,
+         "time": "1700"
+        }
+       }
+      ]
+     }
+    },
+    "distance": 97
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "coordinates": [
+     -0.57794478,
+     44.83844348
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "name": "Les petits mots bleus",
+    "mapbox_id": "dXJuOm1ieHBvaTpmNDA2NDdmMC1mOTdhLTQyOWEtOTVmYi05NWY3MzVkY2MzNTk",
+    "feature_type": "poi",
+    "address": "3 Pl. Jean Moulin",
+    "full_address": "3 Pl. Jean Moulin, 33000 Bordeaux, France",
+    "place_formatted": "33000 Bordeaux, France",
+    "context": {
+     "country": {
+      "name": "France",
+      "country_code": "FR"
+     },
+     "postcode": {
+      "id": "dXJuOm1ieHBsYzo3ZzVO",
+      "name": "33000"
+     },
+     "place": {
+      "id": "dXJuOm1ieHBsYzpBZUtvVFE",
+      "name": "Bordeaux"
+     },
+     "neighborhood": {
+      "id": "dXJuOm1ieHBsYzpBZWNzVFE",
+      "name": "Hôtel de Ville-Quinconces"
+     },
+     "address": {
+      "name": "3 Pl. Jean Moulin",
+      "address_number": "3",
+      "street_name": "Pl. Jean Moulin"
+     },
+     "street": {
+      "name": "Pl. Jean Moulin"
+     }
+    },
+    "coordinates": {
+     "latitude": 44.83844348,
+     "longitude": -0.57794478
+    },
+    "maki": "cafe",
+    "poi_category": [
+     "café",
+     "food",
+     "food and drink"
+    ],
+    "poi_category_ids": [
+     "cafe",
+     "food",
+     "food_and_drink"
+    ],
+    "metadata": {
+     "phone": "+33983079727",
+     "open_hours": {
+      "periods": [
+       {
+        "open": {
+         "day": 1,
+         "time": "1000"
+        },
+        "close": {
+         "day": 1,
+         "time": "1830"
+        }
+       },
+       {
+        "open": {
+         "day": 2,
+         "time": "1000"
+        },
+        "close": {
+         "day": 2,
+         "time": "1830"
+        }
+       },
+       {
+        "open": {
+         "day": 3,
+         "time": "1000"
+        },
+        "close": {
+         "day": 3,
+         "time": "1830"
+        }
+       },
+       {
+        "open": {
+         "day": 4,
+         "time": "1000"
+        },
+        "close": {
+         "day": 4,
+         "time": "1830"
+        }
+       },
+       {
+        "open": {
+         "day": 5,
+         "time": "1000"
+        },
+        "close": {
+         "day": 5,
+         "time": "1830"
+        }
+       },
+       {
+        "open": {
+         "day": 6,
+         "time": "1400"
+        },
+        "close": {
+         "day": 6,
+         "time": "1900"
+        }
+       }
+      ]
+     }
+    },
+    "distance": 122
+   }
+  }
+ ],
+ "attribution": "© 2026 Mapbox and its suppliers. All rights reserved. Use of this data is subject to the Mapbox Terms of Service. (https://www.mapbox.com/about/maps/)",
+ "response_id": "dvGsuvxXi66rMTotPSVuv-Bpao91WW8KTTb2jGhBmssiwVewpZ1TKCVqDeZI4iMevisheh6KIC7hqf4dFdr8bQHnfydkARIEkx9JdA=="
+}

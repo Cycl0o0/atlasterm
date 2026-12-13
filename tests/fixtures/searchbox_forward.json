@@ -1,0 +1,190 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "coordinates": [
+     2.2945076,
+     48.8583493
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "name": "Eiffel Tower",
+    "mapbox_id": "dXJuOm1ieHBvaTpmMzRhMDkxOC1kZTRjLTQyNDktODkwNi00ODMxNmUxODMzMzY",
+    "feature_type": "poi",
+    "address": "5 Avenue Anatole France",
+    "full_address": "5 Avenue Anatole France, 75007 Paris, France",
+    "place_formatted": "75007 Paris, France",
+    "context": {
+     "country": {
+      "name": "France",
+      "country_code": "FR"
+     },
+     "postcode": {
+      "id": "dXJuOm1ieHBsYzpBbGd1VFE",
+      "name": "75007"
+     },
+     "place": {
+      "id": "dXJuOm1ieHBsYzpEYVJO",
+      "name": "Paris"
+     },
+     "address": {
+      "name": "5 Avenue Anatole France",
+      "address_number": "5",
+      "street_name": "Avenue Anatole France"
+     },
+     "street": {
+      "name": "Avenue Anatole France"
+     }
+    },
+    "coordinates": {
+     "latitude": 48.8583493,
+     "longitude": 2.2945076
+    },
+    "maki": "monument",
+    "poi_category": [
+     "historic site",
+     "monument",
+     "tourist attraction",
+     "tourist attraction"
+    ],
+    "poi_category_ids": [
+     "historic_site",
+     "monument",
+     "tourist_attraction",
+     "tourist_attraction"
+    ],
+    "metadata": {
+     "review_count": 141783,
+     "website": "https://www.toureiffel.paris/fr",
+     "rating": 4.5,
+     "rating_provider": "tripadvisor",
+     "open_hours": {
+      "periods": [
+       {
+        "open": {
+         "day": 0,
+         "time": "0900"
+        },
+        "close": {
+         "day": 0,
+         "time": "2345"
+        }
+       },
+       {
+        "open": {
+         "day": 1,
+         "time": "0900"
+        },
+        "close": {
+         "day": 1,
+         "time": "2345"
+        }
+       },
+       {
+        "open": {
+         "day": 2,
+         "time": "0900"
+        },
+        "close": {
+         "day": 2,
+         "time": "2345"
+        }
+       },
+       {
+        "open": {
+         "day": 3,
+         "time": "0900"
+        },
+        "close": {
+         "day": 3,
+         "time": "2345"
+        }
+       },
+       {
+        "open": {
+         "day": 4,
+         "time": "0900"
+        },
+        "close": {
+         "day": 4,
+         "time": "2345"
+        }
+       },
+       {
+        "open": {
+         "day": 5,
+         "time": "0900"
+        },
+        "close": {
+         "day": 5,
+         "time": "2345"
+        }
+       },
+       {
+        "open": {
+         "day": 6,
+         "time": "0900"
+        },
+        "close": {
+         "day": 6,
+         "time": "2345"
+        }
+       }
+      ]
+     }
+    },
+    "distance": 6
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "coordinates": [
+     2.30663844,
+     48.89584192
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "name": "Eiffel Tower",
+    "mapbox_id": "dXJuOm1ieHBvaTo4MTFlOWQwOC00MTI1LTQxMmYtODBkZC02NTBhNWNiMDMwOTc",
+    "feature_type": "poi",
+    "address": "92110 Clichy",
+    "full_address": "92110 Clichy, France",
+    "place_formatted": "France",
+    "context": {
+     "country": {
+      "name": "France",
+      "country_code": "FR"
+     },
+     "postcode": {
+      "id": "dXJuOm1ieHBsYzpBdHV1VFE",
+      "name": "92110"
+     },
+     "place": {
+      "id": "dXJuOm1ieHBsYzpBNXVvVFE",
+      "name": "Clichy"
+     },
+     "neighborhood": {
+      "id": "dXJuOm1ieHBsYzoyOHhO",
+      "name": "Chance-Milly"
+     }
+    },
+    "coordinates": {
+     "latitude": 48.89584192,
+     "longitude": 2.30663844
+    },
+    "maki": "marker",
+    "poi_category": [],
+    "poi_category_ids": [],
+    "metadata": {},
+    "distance": 4269
+   }
+  }
+ ],
+ "attribution": "© 2026 Mapbox and its suppliers. All rights reserved. Use of this data is subject to the Mapbox Terms of Service. (https://www.mapbox.com/about/maps/)",
+ "response_id": "dv2stvxXi66rMTotPSVuv-BpboFhQX4EfS3hnHhDh8svtw7lkL4yLTkDZJcu6lURsTsgDRDzJSvhzuMclblfpZlBOpyB7pgGOXJYorUt3NU="
+}

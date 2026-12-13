@@ -1,0 +1,17 @@
+# Build output
+/target/
+
+# Mapbox credentials: never commit real tokens
+mapbox.api
+*.api
+!mapbox.api.example
+
+# Local configuration, logs and caches
+/.atlasterm/
+*.log
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp

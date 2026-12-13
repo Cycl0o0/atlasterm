@@ -1,0 +1,13 @@
+[Desktop Entry]
+# SPDX-License-Identifier: AGPL-3.0-only
+# The file name (atlasterm.desktop) is the desktop id GeoClue uses to
+# identify AtlasTerm when it asks for location access.
+Type=Application
+Name=AtlasTerm
+GenericName=Terminal map
+Comment=Maps, search, places and routes in the terminal
+Exec=atlasterm
+Terminal=true
+Categories=Utility;Maps;ConsoleOnly;
+Keywords=map;gps;navigation;mapbox;route;
+X-Geoclue-Reason=Shows your position on the map and uses it for searches and routes.

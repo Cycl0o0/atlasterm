@@ -1,0 +1,89 @@
+# Contributing to AtlasTerm
+
+Thank you for helping. AtlasTerm is maintained by Cycl0o0 and licensed under
+the GNU AGPL v3.0 only; by contributing you agree that your contribution is
+distributed under the same license.
+
+## Development setup
+
+- Rust stable, 1.90 or later (`rust-toolchain.toml` selects stable with
+  `rustfmt` and `clippy`).
+- A C compiler (for the `ring` crate). No other system library is required.
+- A Mapbox public token in `mapbox.api` to run the application (tests do not
+  need one and never contact Mapbox).
+
+```sh
+cargo build
+cargo run -- --location 44.8378,-0.5792
+```
+
+## Before opening a pull request
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+```
+
+CI runs the same commands on Linux (x86-64 and ARM64), macOS and Windows,
+checks the macOS Intel and Windows ARM64 targets, and verifies dependency
+licenses with cargo-deny (`deny.toml`). A pull request must pass all of it.
+
+Guidelines:
+
+- Keep changes focused; explain the user-visible effect in the description.
+- Every feature exposed in the interface must work. When something cannot
+  work (no network, missing permission, unsupported by a provider), show a
+  clear message instead of fake or placeholder data.
+- Add tests with the change: unit tests next to the code, HTTP behaviour with
+  the wiremock mock server (`tests/api_mock.rs`), fixtures in
+  `tests/fixtures/` (trimmed real responses). See
+  [docs/testing.md](docs/testing.md).
+- New files start with `// SPDX-License-Identifier: AGPL-3.0-only`.
+- New dependencies must be justified and use an AGPL-compatible license;
+  `cargo deny check licenses` must pass.
+- Never commit a real Mapbox token or log one; tokens are redacted in every
+  message and log line.
+- Never log positions, coordinates or search text.
+- Update the documentation (README, `docs/`) and `CHANGELOG.md` when
+  behaviour changes. Documentation describes only what is implemented.
+
+## Project layout
+
+See [docs/architecture.md](docs/architecture.md).
+
+## Release process
+
+Releases are built and published by `.github/workflows/release.yml` when a
+tag `vX.Y.Z` is pushed.
+
+1. Update `version` in `Cargo.toml` and run `cargo check` so that
+   `Cargo.lock` follows.
+2. Add a `## [X.Y.Z] - YYYY-MM-DD` section at the top of `CHANGELOG.md`
+   (the release notes are taken from it).
+3. Commit, then tag and push:
+
+   ```sh
+   git tag -a vX.Y.Z -m "AtlasTerm X.Y.Z"
+   git push origin main vX.Y.Z
+   ```
+
+4. The workflow then:
+   - runs the whole CI workflow (formatting, Clippy, tests, target checks,
+     licenses) and stops if anything fails;
+   - checks that the tag matches `Cargo.toml` and that `CHANGELOG.md` has a
+     section for the version;
+   - builds release binaries:
+     - Linux `x86_64-unknown-linux-gnu` (Ubuntu 22.04 runner) and
+       `aarch64-unknown-linux-gnu` (Ubuntu 22.04 ARM runner): `.tar.gz`,
+       `.deb` (cargo-deb) and `.rpm` (cargo-generate-rpm);
+     - macOS `aarch64-apple-darwin`, `x86_64-apple-darwin` and a universal
+       binary (`lipo`, ad-hoc signed): `.tar.gz`;
+     - Windows `x86_64-pc-windows-msvc`: `.zip` and a portable `.exe`;
+       `aarch64-pc-windows-msvc` is experimental: its failure does not block
+       the release, and it is published only when it builds;
+   - generates `SHA256SUMS` for every file;
+   - creates the GitHub release with the notes and all files.
+
+A failed run publishes nothing; fix the problem, delete the tag
+(`git push --delete origin vX.Y.Z` and `git tag -d vX.Y.Z`), and tag again.
