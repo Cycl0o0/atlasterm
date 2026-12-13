@@ -460,13 +460,13 @@ permissions: [docs/geolocation.md](docs/geolocation.md).
 
 | Target | Status |
 |---|---|
-| `aarch64-apple-darwin` | Built and tested (unit, integration and interactive tests) |
-| `x86_64-apple-darwin` | Built (cross-compiled); universal binary built with `lipo` |
-| `aarch64-unknown-linux-gnu` | Built and tested, including live gpsd and GeoClue daemons |
-| `x86_64-unknown-linux-gnu` | Built (cross-compiled) |
-| `x86_64-pc-windows-gnu` | Built (MinGW cross-compiler) and checked with Clippy |
-| `x86_64-pc-windows-msvc` | Configured in the CI and release workflows; not yet built at the time of writing |
-| `aarch64-pc-windows-msvc` | Configured as experimental in the release workflow (published only if it builds); not yet built |
+| `aarch64-apple-darwin` | Built and tested in CI (macOS 15) and interactively |
+| `x86_64-apple-darwin` | Built (cross-compiled on Apple silicon); releases also include a universal binary made with `lipo` |
+| `aarch64-unknown-linux-gnu` | Built and tested in CI (Ubuntu 24.04 ARM64), including live gpsd and GeoClue daemons outside CI |
+| `x86_64-unknown-linux-gnu` | Built and tested in CI (Ubuntu 24.04) |
+| `x86_64-pc-windows-msvc` | Built and tested in CI (Windows Server 2022) |
+| `aarch64-pc-windows-msvc` | Type-checked in CI; the release workflow builds it as experimental and publishes it only if the build succeeds |
+| `x86_64-pc-windows-gnu` | Built with the MinGW cross-compiler and checked with Clippy; not a release target |
 
 The CI workflow (`.github/workflows/ci.yml`) runs formatting, Clippy and the
 test suite on Linux (x86-64 and ARM64), macOS and Windows for every push and
