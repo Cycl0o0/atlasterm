@@ -891,8 +891,10 @@ mod tests {
         // Without colors the map is still drawn with dots.
         assert_eq!(utf8.resolve(RendererChoice::Braille, ColorChoice::None).0, RenderMode::Braille);
         assert!(RenderMode::Braille.is_text() && RenderMode::Ascii.is_text() && !RenderMode::Halfblock.is_text());
-        let (mode, _, note) =
-            caps(&[("TERM", "xterm"), ("LANG", "C")], None).resolve(RendererChoice::Braille, ColorChoice::Auto);
+        // (Windows consoles are taken to show Unicode whatever the locale.)
+        let mut plain = caps(&[("TERM", "xterm"), ("LANG", "C")], None);
+        plain.unicode = false;
+        let (mode, _, note) = plain.resolve(RendererChoice::Braille, ColorChoice::Auto);
         assert_eq!(mode, RenderMode::Ascii);
         assert!(note.unwrap().contains("UTF-8"));
         let (mode, _, note) = caps(&[("TERM", "linux")], None).resolve(RendererChoice::Braille, ColorChoice::Auto);
