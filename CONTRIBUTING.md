@@ -17,6 +17,20 @@ cargo build
 cargo run -- --location 44.8378,-0.5792
 ```
 
+To build for Android (Termux) from another machine, install the
+`aarch64-linux-android` Rust target and the Android NDK, and point Cargo at
+the NDK's compiler for API level 24 (the oldest Android version Termux
+supports). On Linux (`darwin-x86_64` instead of `linux-x86_64` on macOS):
+
+```sh
+rustup target add aarch64-linux-android
+bin=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang
+export CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang
+export AR_aarch64_linux_android=$bin/llvm-ar
+cargo build --release --target aarch64-linux-android
+```
+
 ## Before opening a pull request
 
 ```sh

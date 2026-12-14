@@ -13,6 +13,7 @@ searches. Press `L` to see the current fix and the status of every provider.
 | GeoClue | `geoclue` | Linux | Wi-Fi to GNSS, depending on the hardware |
 | Core Location | `corelocation` | macOS | Wi-Fi |
 | Windows Location | `windows` | Windows | Wi-Fi, cellular or GNSS |
+| Termux:API | `termux` | Android (Termux) | GNSS, Wi-Fi and cell towers |
 | IP address | `ip` | all | city level (±25 km) |
 | Manual | `manual` | all | what you type |
 
@@ -20,8 +21,8 @@ searches. Press `L` to see the current fix and the status of every provider.
 
 1. gpsd, if something answers at `gpsd_host:gpsd_port`;
 2. the NMEA receiver at `nmea_device`, if configured and present;
-3. the operating system's service (GeoClue, Core Location or Windows
-   Location);
+3. the operating system's service (GeoClue, Core Location, Windows
+   Location, or Termux:API on Android);
 4. the IP position, when the system service is unavailable, refuses access,
    or has produced no fix after 20 seconds (and `ip_fallback = true`). The
    system service keeps running: a precise fix replaces the IP position as
@@ -185,6 +186,35 @@ seconds with high accuracy requested. Enable:
 If either is off, the Location view reports "permission denied" with these
 instructions. The position source reported by Windows (satellite, Wi-Fi,
 cellular, IP) is shown as is.
+
+## Android: Termux:API
+
+In [Termux](https://termux.dev), the position comes from Android through
+the Termux:API add-on. Install both parts:
+
+- the **Termux:API app**, from the same source as Termux (F-Droid or GitHub;
+  apps from different sources cannot talk to each other), and
+- the **`termux-api` package**: `pkg install termux-api`.
+
+Then allow Termux:API to use the location: Android asks the first time
+(the Location view says "allow Termux:API to use the location on the phone"
+meanwhile). Recent Termux:API versions also require background location on
+Android 11 and later; AtlasTerm then explains how to set it: Android Settings
+› Apps › Termux:API › Permissions › Location › **Allow all the time**, then
+`u` in the Location view.
+
+AtlasTerm first asks for the last known position (shown if it is less than
+two minutes old), then repeats one-shot requests: satellite (GPS) fixes as
+often as every two seconds, and network fixes (Wi-Fi and cell towers) every
+ten seconds while there is no satellite fix from the last fifteen seconds.
+Indoors there may be no satellite fix at all; network fixes usually come
+within seconds. Continuous updates (`termux-location -r updates`) are not
+used: in testing with Termux:API 0.53 they delivered their first fix only
+after about a minute.
+
+"termux-location not found" means the `termux-api` package is missing;
+"Termux:API does not answer" means the Termux:API app is missing or cannot
+start (a `termux-location` command then waits forever).
 
 ## IP positioning
 

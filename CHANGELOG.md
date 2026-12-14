@@ -4,6 +4,25 @@ All notable changes to AtlasTerm are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [semantic versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-14
+
+### Added
+
+- Android build for Termux (64-bit ARM, Android 7.0 or later), with the
+  system's certificate authorities read from disk and copying through the
+  terminal (OSC 52).
+- Termux:API location provider (`termux`): the last known position at once,
+  then satellite and network fixes from one-shot requests.
+
+### Fixed
+
+- Startup could fail with "The cursor position could not be read" on slow
+  connections (SSH, adb): clearing the screen no longer asks the terminal
+  for the cursor position.
+- When the approximate IP position arrived before the precise one, the map
+  stayed on the IP position; it now moves to the first precise fix unless
+  the map has been moved meanwhile.
+
 ## [0.1.0] - 2026-12-13
 
 First release, by Cycl0o0.
@@ -47,4 +66,5 @@ First release, by Cycl0o0.
   and a release workflow producing archives, Debian and RPM packages, a
   universal macOS binary, Windows executables and checksums.
 
+[0.2.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.1.0

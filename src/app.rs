@@ -441,6 +441,9 @@ pub struct App {
     pub follow: bool,
     positioned: bool,
     first_fix_zoom: Option<f64>,
+    /// The view an approximate first fix chose (center and zoom), replaced
+    /// by the first precise fix unless the user has moved the map since.
+    approximate_view: Option<(LatLon, f64)>,
     pub status: Option<StatusMessage>,
     pub hits: HitAreas,
     drag: Option<(u16, u16, bool)>,
@@ -522,6 +525,7 @@ impl App {
             scroll: 0,
             follow: false,
             positioned: parts.positioned,
+            approximate_view: None,
             first_fix_zoom: parts.first_fix_zoom,
             status: None,
             hits: HitAreas::default(),
@@ -931,14 +935,30 @@ impl App {
                 let first = self.location.fixes.is_empty();
                 self.location.statuses.remove(&provider);
                 self.location.fixes.insert(provider, fix);
-                let Some(best) = self.current_fix().map(|f| (f.position, f.is_approximate())) else { return };
+                let Some((position, approximate)) = self.current_fix().map(|f| (f.position, f.is_approximate())) else {
+                    return;
+                };
+                let precise_zoom = self.first_fix_zoom.unwrap_or(self.config.map.default_zoom);
                 if first && !self.positioned {
                     self.positioned = true;
-                    self.map.viewport_mut().set_center(best.0);
-                    let zoom = self.first_fix_zoom.unwrap_or(if best.1 { 11.0 } else { self.config.map.default_zoom });
+                    let zoom = if approximate { self.first_fix_zoom.unwrap_or(11.0) } else { precise_zoom };
+                    self.map.viewport_mut().set_center(position);
                     self.map.viewport_mut().set_zoom(zoom);
+                    if approximate {
+                        self.approximate_view = Some((self.map.viewport().center(), self.map.viewport().zoom()));
+                    }
+                } else if let Some((center, zoom)) = self.approximate_view.filter(|_| !approximate) {
+                    // The first precise fix after an approximate one (IP
+                    // positioning answers first): show it, unless the map
+                    // has been moved meanwhile.
+                    self.approximate_view = None;
+                    let viewport = self.map.viewport();
+                    if viewport.center() == center && viewport.zoom() == zoom {
+                        self.map.viewport_mut().set_center(position);
+                        self.map.viewport_mut().set_zoom(precise_zoom);
+                    }
                 } else if self.follow {
-                    self.map.viewport_mut().set_center(best.0);
+                    self.map.viewport_mut().set_center(position);
                 }
                 // A route from "current location" follows the position.
                 self.dirty = true;
@@ -1797,7 +1817,7 @@ impl App {
     }
 
     fn copy(&mut self, text: String, what: &'static str) {
-        if clipboard::is_remote_session() {
+        if clipboard::use_terminal_clipboard() {
             self.terminal_output.extend_from_slice(clipboard::osc52_sequence(&text).as_bytes());
             self.info(format!("Copied {what} through the terminal (OSC 52)"));
             return;

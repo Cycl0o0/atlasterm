@@ -123,6 +123,13 @@ your location; answer it to continue.
 precise positions (±200 m or better, not IP-based) and when `lookup_address`
 is on.
 
+**Termux:API: `termux-location not found`** — run `pkg install termux-api`.
+**`Termux:API does not answer`** — install the Termux:API app from the same
+source as Termux (F-Droid or GitHub) and open it once. **`permission
+denied: … Allow all the time`** — set Android Settings › Apps › Termux:API ›
+Permissions › Location to "Allow all the time", then press `u` in the
+Location view. See [geolocation.md](geolocation.md#android-termuxapi).
+
 **Windows Location: `permission denied`** — enable Location services and
 "Let desktop apps access your location" in Settings › Privacy & security ›
 Location.

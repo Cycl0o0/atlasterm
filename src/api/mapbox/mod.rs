@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! HTTP client for the Mapbox web services.
 
+#[cfg(any(target_os = "android", test))]
+pub mod roots;
 pub mod token;
 
 pub use token::{AccessToken, TokenError, TokenKind};
@@ -55,12 +57,19 @@ pub fn http_client(timeout: Duration) -> Result<reqwest::Client, ApiError> {
     // post-quantum key exchange. Installing twice is harmless.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .user_agent(concat!("AtlasTerm/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Cycl0o0/atlasterm)"))
         .timeout(timeout)
-        .connect_timeout(timeout.min(Duration::from_secs(10)))
-        .build()
-        .map_err(|e| ApiError::Network(describe_reqwest_error(e)))
+        .connect_timeout(timeout.min(Duration::from_secs(10)));
+    // The platform verifier needs the Java runtime on Android: use the
+    // system's certificate authorities directly (see `roots.rs`).
+    #[cfg(target_os = "android")]
+    let builder = {
+        let (certs, from) = roots::load(&roots::Sources::android()).map_err(ApiError::Network)?;
+        tracing::debug!(target: "atlasterm::http", certificates = certs.len(), from = %from.display(), "trust store");
+        builder.tls_certs_only(certs)
+    };
+    builder.build().map_err(|e| ApiError::Network(describe_reqwest_error(e)))
 }
 
 /// Maps a transport error to an [`ApiError`] without ever exposing the URL.

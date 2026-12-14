@@ -23,6 +23,7 @@ jobs:
   version:
     name: Version check
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Tag, Cargo.toml and CHANGELOG.md agree
@@ -50,6 +51,7 @@ jobs:
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -84,6 +86,7 @@ jobs:
     name: macOS (Apple silicon, Intel, universal)
     needs: [ci, version]
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -130,6 +133,7 @@ jobs:
           - target: aarch64-pc-windows-msvc
             experimental: true
     runs-on: windows-2022
+    timeout-minutes: 45
     continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@v4
@@ -152,10 +156,47 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  android:
+    name: Android aarch64-linux-android (Termux)
+    needs: [ci, version]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Android NDK toolchain
+        shell: bash
+        run: |
+          # The NDK preinstalled on GitHub's Ubuntu runners; API level 24
+          # (Android 7.0) is the oldest Termux supports.
+          bin="${ANDROID_NDK_LATEST_HOME:?no Android NDK on this runner}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang"
+            echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang"
+            echo "AR_aarch64_linux_android=$bin/llvm-ar"
+          } >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --locked --release --target aarch64-linux-android
+      - name: Archive
+        shell: bash
+        run: |
+          name="atlasterm-$GITHUB_REF_NAME-aarch64-linux-android"
+          mkdir -p dist "$name"
+          cp target/aarch64-linux-android/release/atlasterm README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+          tar -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-aarch64-linux-android
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: [linux, macos, windows]
+    needs: [linux, macos, windows, android]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -182,6 +223,7 @@ jobs:
             echo "- Linux: \`.tar.gz\`, \`.deb\` and \`.rpm\` for x86-64 and ARM64 (glibc 2.35 or later)."
             echo "- macOS: \`.tar.gz\` for Apple silicon, Intel and a universal binary."
             echo "- Windows: \`.zip\` and portable \`.exe\` for x86-64 (and ARM64 when listed)."
+            echo "- Android (Termux): \`.tar.gz\` for ARM64 (Android 7.0 or later)."
             echo
             echo "Verify downloads with \`sha256sum -c SHA256SUMS\`. A Mapbox access token is required; see the README."
           } > notes.md

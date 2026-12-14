@@ -34,6 +34,9 @@ exercised.
 | kitty / iTerm2 / Sixel encoding (decoded back and compared) | `src/map/graphics.rs` |
 | Terminal capability detection, query answers, refusal of unsupported protocols (Terminal.app, Linux console) | `src/map/caps.rs` |
 | Core Location helper protocol | `src/geolocation/macos.rs` |
+| Termux:API messages, streamed JSON, request loop with a fake `termux-location`, refusals | `src/geolocation/termux.rs` |
+| Android trust store: system stores, Termux bundle, `SSL_CERT_FILE` | `src/api/mapbox/roots.rs` |
+| A precise fix replaces the view chosen for an IP position (unless the map was moved) | `tests/ui.rs` |
 | Address of the current position: precise fixes only, rate limit, display | `tests/position_address.rs` |
 | NMEA parsing and checksums, fix assembly | `src/geolocation/nmea.rs` |
 | NMEA receiver on a real pseudo-terminal serial port (Linux) | `tests/geolocation.rs` |
@@ -93,6 +96,9 @@ Things the automated tests cannot see:
   directly (NMEA); GeoClue on a desktop; Core Location on macOS (the
   permission dialog on first use, then a fix and its address); Windows
   Location on Windows (with location access on and off).
+- **Android.** In Termux on a phone: `atlasterm --geocode "Eiffel Tower"`,
+  the map, and the position from Termux:API (with the app missing, the
+  permission refused, and indoors).
 - **Terminals without image support.** In Terminal.app, `--renderer sixel`
   must give half blocks with a message and no escape sequences printed on
   the screen, also when Sixel is chosen in the settings.

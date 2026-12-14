@@ -105,8 +105,8 @@ positioning from GPS receivers or the operating system's location service.
 
 **Geolocation**
 - gpsd, NMEA 0183 serial receivers, GeoClue (Linux), Core Location (macOS),
-  Windows Location, approximate IP positioning (BeaconDB), and a manual
-  position, with automatic provider selection.
+  Windows Location, Termux:API (Android), approximate IP positioning
+  (BeaconDB), and a manual position, with automatic provider selection.
 - The street address of your position, looked up like a selected point
   while the position is precise (±200 m or better) and again as you move;
   this can be turned off.
@@ -129,18 +129,37 @@ against `SHA256SUMS`:
 | Linux x86-64 / ARM64 (glibc 2.35+) | `.tar.gz`, `.deb`, `.rpm` |
 | macOS (Apple silicon, Intel, universal) | `.tar.gz` |
 | Windows x86-64 (and ARM64 when published) | `.zip`, portable `.exe` |
+| Android ARM64, in Termux (Android 7.0+) | `.tar.gz` |
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./atlasterm_0.1.0-1_amd64.deb
+sudo apt install ./atlasterm_0.2.0-1_amd64.deb
 # Fedora / openSUSE
-sudo rpm -i atlasterm-0.1.0-1.x86_64.rpm
+sudo rpm -i atlasterm-0.2.0-1.x86_64.rpm
 # Any platform: extract the archive and put the binary on your PATH
-tar -xzf atlasterm-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf atlasterm-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 On macOS, binaries downloaded with a browser are quarantined; run
 `xattr -d com.apple.quarantine atlasterm` once, or install from source.
+
+### Android (Termux)
+
+AtlasTerm runs natively in [Termux](https://termux.dev) on 64-bit ARM
+phones and tablets. In Termux, download the `aarch64-linux-android` archive
+of the [latest release](https://github.com/Cycl0o0/atlasterm/releases/latest)
+and put the binary on the `PATH`:
+
+```sh
+tar -xzf atlasterm-v*-aarch64-linux-android.tar.gz
+mv atlasterm-v*-aarch64-linux-android/atlasterm "$PREFIX/bin/"
+mkdir -p ~/.config/atlasterm   # put mapbox.api here
+```
+
+For your position, install the Termux:API app (from the same source as
+Termux) and `pkg install termux-api`; see
+[docs/geolocation.md](docs/geolocation.md#android-termuxapi). Copying
+uses the terminal's clipboard (OSC 52), which Termux supports.
 
 ### From source
 
@@ -291,7 +310,7 @@ atlasterm [OPTIONS]
   --renderer <NAME>            Map renderer: auto, kitty, iterm2, sixel, halfblock, ascii
   --color <DEPTH>              Color depth: auto, truecolor, 256, 16, none
   --style <STYLE>              Mapbox style as owner/style_id, e.g. mapbox/dark-v11
-  --provider <NAME>            Position provider: auto, gpsd, nmea, geoclue, corelocation, windows, ip, manual, none
+  --provider <NAME>            Position provider: auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual, none
   -h, --help                   Print help
   -V, --version                Print version
 ```
@@ -387,7 +406,7 @@ max_size_mb = 512
 max_age_hours = 12                 # never longer than Mapbox's cache headers
 
 [geolocation]
-provider = "auto"                  # auto, gpsd, nmea, geoclue, corelocation, windows, ip, manual, none
+provider = "auto"                  # auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual, none
 ip_fallback = true
 ip_endpoint = "https://api.beacondb.net/v1/geolocate"
 gpsd_host = "127.0.0.1"
@@ -427,7 +446,7 @@ In `auto` mode AtlasTerm uses, in order:
 1. **gpsd**, if it answers at `gpsd_host:gpsd_port` (default `127.0.0.1:2947`);
 2. an **NMEA 0183 receiver** on `nmea_device`, if configured and present;
 3. the **operating system's service**: GeoClue on Linux, Core Location on
-   macOS, Windows Location on Windows;
+   macOS, Windows Location on Windows, Termux:API on Android;
 4. **IP positioning** (approximate, ±25 km typically) when the system service
    is unavailable, refused, or has produced nothing after 20 seconds, if
    `ip_fallback` is on.
@@ -466,6 +485,7 @@ permissions: [docs/geolocation.md](docs/geolocation.md).
 | `x86_64-unknown-linux-gnu` | Built and tested in CI (Ubuntu 24.04) |
 | `x86_64-pc-windows-msvc` | Built and tested in CI (Windows Server 2022) |
 | `aarch64-pc-windows-msvc` | Type-checked in CI; the release workflow builds it as experimental and publishes it only if the build succeeds |
+| `aarch64-linux-android` | Built with the Android NDK (API level 24) and checked with Clippy in CI; run in Termux on a Pixel (Android 17): map, search, address lookup and Termux:API location |
 | `x86_64-pc-windows-gnu` | Built with the MinGW cross-compiler and checked with Clippy; not a release target |
 
 The CI workflow (`.github/workflows/ci.yml`) runs formatting, Clippy and the
@@ -504,6 +524,8 @@ issues:
   map at full resolution; the ASCII map writes names as text.
 - **Terminal.app** (macOS) has no image protocol, so maps there use half
   blocks or ASCII.
+- **Android:** the pre-built binary is for 64-bit ARM only, and runs in
+  Termux (not as an Android app).
 - **Business details** (hours, phone, rating…) exist only where Mapbox has
   them, and some fields may require particular Mapbox plans.
 - **Offline use:** Mapbox's terms do not allow keeping tiles longer than its

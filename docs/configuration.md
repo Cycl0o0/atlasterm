@@ -52,7 +52,7 @@ Settings › *Clear cache* deletes everything.
 
 | Key | Default | Description |
 |---|---|---|
-| `provider` | `"auto"` | `auto`, `gpsd`, `nmea`, `geoclue` (Linux), `corelocation` (macOS), `windows` (Windows), `ip`, `manual`, `none`. See [geolocation.md](geolocation.md). |
+| `provider` | `"auto"` | `auto`, `gpsd`, `nmea`, `geoclue` (Linux), `corelocation` (macOS), `windows` (Windows), `termux` (Android, Termux:API), `ip`, `manual`, `none`. See [geolocation.md](geolocation.md). |
 | `ip_fallback` | `true` | In `auto` mode, use the approximate IP position when the system service is unavailable, refused, or silent for 20 seconds. |
 | `ip_endpoint` | `"https://api.beacondb.net/v1/geolocate"` | Ichnaea-compatible geolocation endpoint used for IP positioning. Must be `https://`. |
 | `gpsd_host` | `"127.0.0.1"` | gpsd host. |

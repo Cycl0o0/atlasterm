@@ -16,7 +16,7 @@ src/
 ├── ui/                drawing (ratatui): layout, panels, text input, theme
 ├── config/            config.toml model, validation, platform directories
 ├── api/
-│   ├── mapbox/        HTTP client, token handling, error mapping
+│   ├── mapbox/        HTTP client, token handling, error mapping, Android trust store
 │   ├── geocoding/     Geocoding v6 (reverse)
 │   ├── search/        Search Box (forward, category, category list)
 │   ├── directions/    Directions v5
@@ -34,7 +34,7 @@ src/
 │   ├── graphics.rs    kitty, iTerm2 and Sixel encoders
 │   ├── caps.rs        terminal capabilities: environment, queries, renderer choice
 │   └── mod.rs         MapView: ties the pipeline together
-├── geolocation/       providers: gpsd, nmea, geoclue, macos, windows, ip
+├── geolocation/       providers: gpsd, nmea, geoclue, macos, windows, termux, ip
 ├── routing/           RouteProvider trait, Mapbox provider, planner
 ├── places/            business search within a radius
 ├── storage/           atomic file writes, favorites
@@ -44,7 +44,7 @@ src/
 The separation follows the data: `api` knows HTTP and JSON, `map` knows
 pixels, `geolocation` knows devices and system services, `ui` knows the
 terminal, and `app` connects them. Platform-specific code is confined to
-`geolocation/{geoclue,macos,windows}.rs`, `config/paths.rs`,
+`geolocation/{geoclue,macos,windows,termux}.rs`, `api/mapbox/roots.rs`, `config/paths.rs`,
 `utils/clipboard.rs` and `packaging/macos/Info.plist` (the Core Location
 helper app's identity).
 
@@ -148,6 +148,10 @@ the old one are discarded.
 
 `MapboxClient` wraps one `reqwest` client (rustls with the `ring` provider,
 the system trust store through `rustls-platform-verifier`, HTTP/2, gzip).
+On Android that verifier needs the Java runtime, which a program running in
+Termux does not have, so the system's certificate authorities are read from
+disk instead (`roots.rs`: the updatable Conscrypt store, the system image's
+store, or Termux's bundle; `SSL_CERT_FILE` overrides them).
 The base URL must be HTTPS; plain HTTP is accepted only for loopback
 addresses, which the tests use. The token is added as a query parameter at
 send time and never appears in logs or error messages: transport errors are

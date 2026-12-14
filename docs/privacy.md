@@ -43,8 +43,8 @@ never contact it. See <https://beacondb.net> for its policy.
 
 ## Location data on your computer
 
-- Positions from GPS, GeoClue, Core Location or Windows stay in memory. They
-  are not written to disk and not logged.
+- Positions from GPS, GeoClue, Core Location, Windows or Termux:API stay in
+  memory. They are not written to disk and not logged.
 - Your position is sent to Mapbox only as part of a request you make (a
   search ranked near you, a route from "Current location", a business search
   around you) and, unless turned off, to look up its address, as listed
@@ -68,4 +68,5 @@ characters), search text, query parameters, positions or coordinates.
 ## Clipboard
 
 Copying coordinates or addresses uses the local clipboard tool, or the
-terminal (OSC 52). Nothing leaves your computer.
+terminal (OSC 52) over SSH and in Termux. Nothing leaves your computer or
+phone.

@@ -6,10 +6,12 @@ use base64::Engine;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// Whether the native clipboard belongs to another machine (SSH session), in
-/// which case only the terminal (OSC 52) can reach the user's clipboard.
-pub fn is_remote_session() -> bool {
-    std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some()
+/// Whether to copy through the terminal (OSC 52) rather than a clipboard
+/// tool: in an SSH session, where the local clipboard belongs to another
+/// machine, and on Android, where Termux's terminal reaches the clipboard
+/// without the Termux:API app.
+pub fn use_terminal_clipboard() -> bool {
+    cfg!(target_os = "android") || std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some()
 }
 
 /// Copies `text` with the platform clipboard tool. Blocking: run it off the UI

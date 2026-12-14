@@ -2,8 +2,9 @@
 //! Drawing the interface at various terminal sizes (including resizes and
 //! sizes too small to use), without a network.
 
-use atlasterm::app::{App, AppParts};
+use atlasterm::app::{App, AppEvent, AppParts};
 use atlasterm::config::Config;
+use atlasterm::geolocation::{Fix, LocationEvent, PositionSource, ProviderKind};
 use atlasterm::map::MapView;
 use atlasterm::map::caps::{ColorDepth, TerminalCaps};
 use atlasterm::map::mvt::VectorTile;
@@ -18,6 +19,12 @@ use ratatui::backend::TestBackend;
 use std::sync::Arc;
 
 fn app(dir: &tempfile::TempDir) -> App {
+    app_with(dir, true)
+}
+
+/// `positioned`: the map was placed at startup (otherwise the first position
+/// fix places it).
+fn app_with(dir: &tempfile::TempDir, positioned: bool) -> App {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let notify: Notify<TileImage> = Arc::new(|_| {});
     let tiles = TileManager::new(None, None, TileSource { style: "mapbox/streets-v12".into(), hidpi: false }, notify);
@@ -49,7 +56,7 @@ fn app(dir: &tempfile::TempDir) -> App {
         map,
         favorites: FavoritesStore::load(dir.path().join("favorites.json")).map_err(|e| e.to_string()),
         tx,
-        positioned: true,
+        positioned,
         first_fix_zoom: None,
     })
 }
@@ -190,4 +197,54 @@ async fn settings_are_saved_without_command_line_overrides() {
     key(&mut app, KeyCode::Right);
     let (saved, _) = Config::load(Some(&dir.path().join("config.toml"))).unwrap();
     assert_eq!(saved.ui.units, atlasterm::utils::format::Units::Imperial);
+}
+
+fn fix(position: LatLon, source: PositionSource, accuracy_m: f64) -> AppEvent {
+    let provider = if source == PositionSource::IpAddress { ProviderKind::Ip } else { ProviderKind::Termux };
+    AppEvent::Location(LocationEvent::Fix(Fix {
+        position,
+        accuracy_m: Some(accuracy_m),
+        accuracy_estimated: false,
+        altitude_m: None,
+        speed_mps: None,
+        course_deg: None,
+        source,
+        provider,
+        quality: None,
+        satellites: None,
+        hdop: None,
+        timestamp: jiff::Timestamp::now(),
+        detail: None,
+    }))
+}
+
+const IP_POSITION: LatLon = LatLon { lat: 48.8566, lon: 2.3522 };
+const PRECISE: LatLon = LatLon { lat: 44.8378, lon: -0.5792 };
+
+/// Equal up to the rounding of the map projection.
+fn near(a: LatLon, b: LatLon) -> bool {
+    (a.lat - b.lat).abs() < 1e-9 && (a.lon - b.lon).abs() < 1e-9
+}
+
+#[tokio::test]
+async fn a_precise_fix_replaces_the_view_of_an_ip_position() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with(&dir, false);
+    // IP positioning answers first: a wide view around it.
+    app.on_event(fix(IP_POSITION, PositionSource::IpAddress, 25_000.0));
+    assert!(near(app.map.viewport().center(), IP_POSITION) && app.map.viewport().zoom() == 11.0);
+    // The precise position arrives later: the map moves there.
+    app.on_event(fix(PRECISE, PositionSource::System, 100.0));
+    assert!(near(app.map.viewport().center(), PRECISE) && app.map.viewport().zoom() == 14.0);
+}
+
+#[tokio::test]
+async fn a_moved_map_stays_where_the_user_put_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with(&dir, false);
+    app.on_event(fix(IP_POSITION, PositionSource::IpAddress, 25_000.0));
+    key(&mut app, KeyCode::Char('+'));
+    let view = (app.map.viewport().center(), app.map.viewport().zoom());
+    app.on_event(fix(PRECISE, PositionSource::System, 100.0));
+    assert_eq!((app.map.viewport().center(), app.map.viewport().zoom()), view);
 }

@@ -67,7 +67,7 @@ pub struct Cli {
     #[arg(long, value_name = "STYLE")]
     pub style: Option<String>,
 
-    /// Position provider: auto, gpsd, nmea, geoclue, corelocation, windows, ip, manual, none
+    /// Position provider: auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual, none
     #[arg(long, value_name = "NAME")]
     pub provider: Option<ProviderChoice>,
 }

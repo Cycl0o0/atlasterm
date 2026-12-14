@@ -24,6 +24,8 @@ pub mod nmea;
 pub mod geoclue;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(any(target_os = "android", all(test, unix)))]
+pub mod termux;
 #[cfg(windows)]
 pub mod windows;
 
@@ -49,6 +51,8 @@ pub enum ProviderChoice {
     Geoclue,
     Corelocation,
     Windows,
+    /// Termux:API on Android.
+    Termux,
     Ip,
     Manual,
     /// Geolocation disabled.
@@ -56,13 +60,14 @@ pub enum ProviderChoice {
 }
 
 impl ProviderChoice {
-    pub const ALL: [ProviderChoice; 9] = [
+    pub const ALL: [ProviderChoice; 10] = [
         ProviderChoice::Auto,
         ProviderChoice::Gpsd,
         ProviderChoice::Nmea,
         ProviderChoice::Geoclue,
         ProviderChoice::Corelocation,
         ProviderChoice::Windows,
+        ProviderChoice::Termux,
         ProviderChoice::Ip,
         ProviderChoice::Manual,
         ProviderChoice::None,
@@ -76,6 +81,7 @@ impl ProviderChoice {
             ProviderChoice::Geoclue => "geoclue",
             ProviderChoice::Corelocation => "corelocation",
             ProviderChoice::Windows => "windows",
+            ProviderChoice::Termux => "termux",
             ProviderChoice::Ip => "ip",
             ProviderChoice::Manual => "manual",
             ProviderChoice::None => "none",
@@ -89,7 +95,7 @@ impl std::str::FromStr for ProviderChoice {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         ProviderChoice::ALL.into_iter().find(|p| p.label().eq_ignore_ascii_case(s.trim())).ok_or_else(|| {
             format!(
-                "unknown provider {s:?} (expected auto, gpsd, nmea, geoclue, corelocation, windows, ip, manual or none)"
+                "unknown provider {s:?} (expected auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual or none)"
             )
         })
     }
@@ -103,6 +109,7 @@ pub enum ProviderKind {
     GeoClue,
     CoreLocation,
     WindowsLocation,
+    Termux,
     Ip,
     Manual,
 }
@@ -115,6 +122,7 @@ impl ProviderKind {
             ProviderKind::GeoClue => "GeoClue",
             ProviderKind::CoreLocation => "Core Location",
             ProviderKind::WindowsLocation => "Windows Location",
+            ProviderKind::Termux => "Termux:API",
             ProviderKind::Ip => "IP geolocation",
             ProviderKind::Manual => "Manual",
         }
@@ -307,6 +315,8 @@ pub fn platform_provider() -> Option<ProviderKind> {
         Some(ProviderKind::CoreLocation)
     } else if cfg!(windows) {
         Some(ProviderKind::WindowsLocation)
+    } else if cfg!(target_os = "android") {
+        Some(ProviderKind::Termux)
     } else {
         None
     }
@@ -335,7 +345,11 @@ async fn run_platform(sink: Sink, stop: Arc<AtomicBool>) -> Result<(), ProviderE
             .await
             .unwrap_or_else(|e| Err(ProviderError::Unavailable(e.to_string())))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(target_os = "android")]
+    {
+        termux::run(sink, stop).await
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows, target_os = "android")))]
     {
         let _ = (sink, stop);
         Err(ProviderError::Unavailable("no system location service on this platform".into()))
@@ -363,10 +377,11 @@ async fn run(choice: ProviderChoice, config: GeolocationConfig, timeout: Duratio
                 ProviderStatus::Unavailable("set geolocation.nmea_device to the receiver's serial port".into()),
             ),
         },
-        ProviderChoice::Geoclue | ProviderChoice::Corelocation | ProviderChoice::Windows => {
+        ProviderChoice::Geoclue | ProviderChoice::Corelocation | ProviderChoice::Windows | ProviderChoice::Termux => {
             let (name, kind) = match choice {
                 ProviderChoice::Geoclue => ("GeoClue", ProviderKind::GeoClue),
                 ProviderChoice::Corelocation => ("Core Location", ProviderKind::CoreLocation),
+                ProviderChoice::Termux => ("Termux:API", ProviderKind::Termux),
                 _ => ("Windows Location", ProviderKind::WindowsLocation),
             };
             if let Some(status) = platform_only(name, kind) {

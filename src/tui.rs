@@ -7,8 +7,8 @@ use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, EventStream,
 };
 use crossterm::terminal::{
-    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-    enable_raw_mode,
+    BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{cursor, execute, queue};
 use futures::{FutureExt, StreamExt};
@@ -25,7 +25,7 @@ fn restore_terminal() -> io::Result<()> {
     execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste, LeaveAlternateScreen, cursor::Show)
 }
 
-fn setup(mouse: bool) -> io::Result<Term> {
+fn setup(mouse: bool) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableBracketedPaste, cursor::Hide)?;
@@ -37,7 +37,7 @@ fn setup(mouse: bool) -> io::Result<Term> {
         let _ = restore_terminal();
         previous(info);
     }));
-    Terminal::new(CrosstermBackend::new(stdout))
+    Ok(())
 }
 
 fn draw(terminal: &mut Term, app: &mut App) -> io::Result<()> {
@@ -55,7 +55,7 @@ fn draw(terminal: &mut Term, app: &mut App) -> io::Result<()> {
 /// Runs the interactive application until the user quits.
 pub async fn run(mut app: App, mut rx: UnboundedReceiver<AppEvent>) -> anyhow::Result<()> {
     let mouse = app.config.ui.mouse;
-    let mut terminal = setup(mouse)?;
+    setup(mouse)?;
     // Ask the terminal what it supports before the event reader starts, so
     // that graphics are only used where they work. This is done even when
     // the configured renderer is text, because it can be changed in the
@@ -69,8 +69,18 @@ pub async fn run(mut app: App, mut rx: UnboundedReceiver<AppEvent>) -> anyhow::R
         }
     }
     // A terminal that does not understand a query may print it: start from a
-    // clean screen.
-    terminal.clear()?;
+    // clean screen. The interface is created afterwards, so that its first
+    // frame is drawn in full (ratatui's own clear would ask the terminal for
+    // the cursor position, and fail on slow connections).
+    let created = execute!(io::stdout(), Clear(ClearType::All), cursor::MoveTo(0, 0))
+        .and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
+    let mut terminal = match created {
+        Ok(terminal) => terminal,
+        Err(e) => {
+            let _ = restore_terminal();
+            return Err(e.into());
+        }
+    };
     let result = event_loop(&mut terminal, &mut app, &mut rx).await;
     let cleanup = app.map.clear_graphics();
     let _ = terminal.backend_mut().write_all(&cleanup);
