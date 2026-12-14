@@ -337,6 +337,7 @@ pub struct FavoritesView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
     Style,
+    GraphicsStyle,
     Renderer,
     Colors,
     Units,
@@ -357,8 +358,9 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 18] = [
+    pub const ALL: [Setting; 19] = [
         Setting::Style,
+        Setting::GraphicsStyle,
         Setting::Renderer,
         Setting::Colors,
         Setting::Units,
@@ -424,6 +426,17 @@ pub struct Navigation {
     reroute_request: u64,
     /// A voice or notification helper failed (reported once).
     helper_failed: bool,
+}
+
+/// The style after (or before) `current` among the presets; a custom style
+/// is kept as the first choice.
+fn next_style(current: &str, forward: bool) -> String {
+    let mut list: Vec<String> = STYLE_PRESETS.iter().map(|s| s.to_string()).collect();
+    if !list.iter().any(|s| s == current) {
+        list.insert(0, current.to_owned());
+    }
+    let i = list.iter().position(|s| s == current).unwrap_or(0);
+    list[cycle(i, forward, list.len())].clone()
 }
 
 /// Routes are recalculated at most this often while navigating.
@@ -2502,6 +2515,7 @@ impl App {
         for (setting, file) in &self.overridden {
             match setting {
                 Setting::Style => out.map.style = file.map.style.clone(),
+                Setting::GraphicsStyle => out.map.graphics_style = file.map.graphics_style.clone(),
                 Setting::Renderer => out.map.renderer = file.map.renderer,
                 Setting::Colors => out.map.color = file.map.color,
                 Setting::Provider => out.geolocation.provider = file.geolocation.provider,
@@ -2513,11 +2527,19 @@ impl App {
         }
     }
 
+    /// A style, marked when it is the one drawn now.
+    fn style_value(&self, style: &str, graphics: bool) -> String {
+        let active = matches!(self.map.mode(), crate::map::caps::RenderMode::Graphics(_)) == graphics
+            && self.map.mode() != crate::map::caps::RenderMode::Ascii;
+        if active { format!("{style} (in use)") } else { style.to_owned() }
+    }
+
     /// Current value of a setting, as shown in the settings view.
     pub fn setting_value(&self, setting: Setting) -> String {
         let c = &self.config;
         match setting {
-            Setting::Style => c.map.style.clone(),
+            Setting::Style => self.style_value(&c.map.style, false),
+            Setting::GraphicsStyle => self.style_value(&c.map.graphics_style, true),
             Setting::Renderer => format!("{} (using {})", c.map.renderer.label(), self.map.mode().label()),
             Setting::Colors => format!("{} (using {})", c.map.color.label(), self.map.depth().label()),
             Setting::Units => c.ui.units.label().to_owned(),
@@ -2555,13 +2577,12 @@ impl App {
         self.overridden.retain(|(s, _)| *s != setting);
         match setting {
             Setting::Style => {
-                let mut list: Vec<String> = STYLE_PRESETS.iter().map(|s| s.to_string()).collect();
-                if !list.contains(&self.config.map.style) {
-                    list.insert(0, self.config.map.style.clone());
-                }
-                let i = list.iter().position(|s| *s == self.config.map.style).unwrap_or(0);
-                self.config.map.style = list[cycle(i, forward, list.len())].clone();
-                self.map.set_style(&self.config.map.style.clone());
+                self.config.map.style = next_style(&self.config.map.style, forward);
+                self.map.set_styles(&self.config.map.style, &self.config.map.graphics_style);
+            }
+            Setting::GraphicsStyle => {
+                self.config.map.graphics_style = next_style(&self.config.map.graphics_style, forward);
+                self.map.set_styles(&self.config.map.style, &self.config.map.graphics_style);
             }
             Setting::Renderer => {
                 let all = RendererChoice::ALL;

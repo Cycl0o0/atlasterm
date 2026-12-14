@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 /// classic style that supports raster tiles can also be configured.
 pub const STYLE_PRESETS: &[&str] = &[
     "mapbox/streets-v12",
+    "mapbox/standard",
+    "mapbox/standard-satellite",
     "mapbox/outdoors-v12",
     "mapbox/light-v11",
     "mapbox/dark-v11",
@@ -85,8 +87,12 @@ impl Default for MapboxConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MapConfig {
-    /// Mapbox style as `owner/style_id`.
+    /// Mapbox style as `owner/style_id`, for maps drawn with characters
+    /// (half blocks).
     pub style: String,
+    /// Mapbox style for maps drawn with terminal graphics (kitty, iTerm2,
+    /// Sixel), at full resolution.
+    pub graphics_style: String,
     /// Initial zoom level (web map convention, 256-pixel tiles).
     pub default_zoom: f64,
     /// Initial map center as "lat,lon". When unset the map centers on the
@@ -101,6 +107,7 @@ impl Default for MapConfig {
     fn default() -> Self {
         Self {
             style: STYLE_PRESETS[0].to_owned(),
+            graphics_style: "mapbox/standard".to_owned(),
             default_zoom: 14.0,
             default_location: None,
             renderer: RendererChoice::Auto,
@@ -340,6 +347,8 @@ impl Config {
             ));
         }
         validate_style(&self.map.style).map_err(ConfigError::Invalid)?;
+        validate_style(&self.map.graphics_style)
+            .map_err(|e| ConfigError::Invalid(e.replace("map.style", "map.graphics_style")))?;
         if self.cache.max_size_mb == 0 {
             return invalid("cache.max_size_mb must be greater than 0".into());
         }
@@ -422,6 +431,17 @@ pub fn validate_style(style: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphics_style_defaults_and_validation() {
+        let c = Config::default();
+        assert_eq!((c.map.style.as_str(), c.map.graphics_style.as_str()), ("mapbox/streets-v12", "mapbox/standard"));
+        let mut bad = Config::default();
+        bad.map.graphics_style = "standard".into();
+        let err = bad.validate().unwrap_err().to_string();
+        assert!(err.contains("map.graphics_style"), "{err}");
+        assert!(STYLE_PRESETS.contains(&"mapbox/standard") && STYLE_PRESETS.contains(&"mapbox/standard-satellite"));
+    }
 
     #[test]
     fn defaults_are_valid_and_round_trip() {

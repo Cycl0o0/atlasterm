@@ -31,7 +31,8 @@ Settings view.
 
 | Key | Default | Description |
 |---|---|---|
-| `style` | `"mapbox/streets-v12"` | Mapbox style, `owner/style_id`. Presets offered in Settings: `mapbox/streets-v12`, `mapbox/outdoors-v12`, `mapbox/light-v11`, `mapbox/dark-v11`, `mapbox/satellite-streets-v12`, `mapbox/satellite-v9`, `mapbox/navigation-day-v1`, `mapbox/navigation-night-v1`. Custom classic styles of your account work too. Mapbox Standard styles are not supported by the Static Tiles API. |
+| `style` | `"mapbox/streets-v12"` | Mapbox style of maps drawn with characters (half blocks), `owner/style_id`. Presets offered in Settings: `mapbox/streets-v12`, `mapbox/standard`, `mapbox/standard-satellite`, `mapbox/outdoors-v12`, `mapbox/light-v11`, `mapbox/dark-v11`, `mapbox/satellite-streets-v12`, `mapbox/satellite-v9`, `mapbox/navigation-day-v1`, `mapbox/navigation-night-v1`. Styles of your own account work too. |
+| `graphics_style` | `"mapbox/standard"` | Mapbox style of maps drawn with terminal graphics (kitty, iTerm2, Sixel), at full resolution: Mapbox Standard by default, whose thin lines and small labels suit it better than half blocks. Same presets. `--style` sets both styles for the session. |
 | `default_zoom` | `14.0` | Zoom used at startup with `default_location`, and when centering on the first position fix. Range 0–22 (256-pixel web map convention). |
 | `default_location` | unset | Start position as `"lat,lon"`. When unset, the world is shown until the first position fix, then the map centers on it. Settings › *Start view* stores the current view here. |
 | `renderer` | `"auto"` | `auto`, `kitty`, `iterm2`, `sixel`, `halfblock`, `ascii`. See [Map rendering](../README.md#map-rendering). |

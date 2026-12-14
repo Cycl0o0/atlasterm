@@ -190,10 +190,10 @@ async fn settings_are_saved_without_command_line_overrides() {
     let mut app = app(&dir);
     let _ = render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char(','));
-    // Third row: units.
-    key(&mut app, KeyCode::Down);
-    key(&mut app, KeyCode::Down);
-    key(&mut app, KeyCode::Down);
+    let row = atlasterm::app::Setting::ALL.iter().position(|s| *s == atlasterm::app::Setting::Units).unwrap();
+    for _ in 0..row {
+        key(&mut app, KeyCode::Down);
+    }
     key(&mut app, KeyCode::Right);
     let (saved, _) = Config::load(Some(&dir.path().join("config.toml"))).unwrap();
     assert_eq!(saved.ui.units, atlasterm::utils::format::Units::Imperial);

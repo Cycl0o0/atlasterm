@@ -431,11 +431,16 @@ roads appear at every zoom, secondary roads from zoom 13, tertiary roads from
 more points of interest as you zoom in. Names follow the configured
 language and are folded to plain ASCII when the terminal has no Unicode.
 
-Styles: `mapbox/streets-v12` (default), `outdoors-v12`, `light-v11`,
+Styles: maps drawn with terminal graphics (kitty, iTerm2, Sixel) use
+`map.graphics_style`, by default **Mapbox Standard** (`mapbox/standard`),
+whose fine details need full resolution; maps drawn with half blocks use
+`map.style`, by default `mapbox/streets-v12`, whose bold roads stay legible
+at two pixels per character. AtlasTerm switches between them with the
+renderer; both are set in the Settings view. Presets: `mapbox/standard`,
+`standard-satellite`, `streets-v12`, `outdoors-v12`, `light-v11`,
 `dark-v11`, `satellite-streets-v12`, `satellite-v9`, `navigation-day-v1`,
-`navigation-night-v1`, or any classic style of your account
-(`username/style_id`). Mapbox Standard styles cannot be used: the Static Tiles
-API does not support them.
+`navigation-night-v1`, or any style of your account (`username/style_id`).
+`--style` sets one style for the session, whatever the renderer.
 
 ## Configuration
 
@@ -456,7 +461,8 @@ Every key is optional. The full reference is in
 language = "en"                    # language of names and instructions
 
 [map]
-style = "mapbox/streets-v12"
+style = "mapbox/streets-v12"       # maps drawn with characters (half blocks)
+graphics_style = "mapbox/standard" # maps drawn with kitty, iTerm2 or Sixel graphics
 default_zoom = 14.0
 # default_location = "44.8378,-0.5792"   # unset: center on the first fix
 renderer = "auto"                  # auto, kitty, iterm2, sixel, halfblock, ascii

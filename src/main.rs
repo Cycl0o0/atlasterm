@@ -97,8 +97,11 @@ fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
     }
     if let Some(style) = &cli.style {
         validate_style(style).map_err(anyhow::Error::msg)?;
+        // One style for this session, whatever the renderer.
         config.map.style = style.clone();
+        config.map.graphics_style = style.clone();
         overridden.push((Setting::Style, file_config.clone()));
+        overridden.push((Setting::GraphicsStyle, file_config.clone()));
     }
     if let Some(p) = cli.provider {
         config.geolocation.provider = p;
@@ -216,6 +219,7 @@ async fn interactive(
     let mut map =
         MapView::new(Viewport::new(center, zoom), tiles, vectors, caps, config.map.renderer, config.map.color);
     map.set_language(&config.mapbox.language);
+    map.set_styles(&config.map.style, &config.map.graphics_style);
     let favorites = paths::data_dir()
         .ok_or_else(|| "no data directory".to_owned())
         .and_then(|dir| FavoritesStore::load(dir.join("favorites.json")).map_err(|e| e.to_string()));

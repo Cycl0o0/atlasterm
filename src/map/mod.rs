@@ -134,6 +134,11 @@ pub struct MapView {
     /// Vector tile property holding names in the wanted language.
     name_key: String,
     caps: TerminalCaps,
+    /// Style of character-cell maps (half blocks).
+    style: String,
+    /// Style of maps drawn with terminal graphics, where fine details stay
+    /// legible.
+    graphics_style: String,
     renderer: RendererChoice,
     color: ColorChoice,
     mode: RenderMode,
@@ -159,8 +164,11 @@ impl MapView {
         renderer: RendererChoice,
         color: ColorChoice,
     ) -> Self {
+        let style = tiles.source().style.clone();
         let mut view = MapView {
             viewport,
+            graphics_style: style.clone(),
+            style,
             tiles,
             vectors,
             ascii_cache: None,
@@ -256,9 +264,24 @@ impl MapView {
         };
         self.cached = None;
         self.graphics_drawn = None;
-        let hidpi = matches!(mode, RenderMode::Graphics(_)) && self.device_scale() >= 2.0;
-        let style = self.tiles.source().style.clone();
-        self.tiles.set_source(TileSource { style, hidpi });
+        self.apply_style();
+    }
+
+    /// Points the tiles at the style of the current mode (and at @2x tiles
+    /// for graphics on high-density displays).
+    fn apply_style(&mut self) {
+        let graphics = matches!(self.mode, RenderMode::Graphics(_));
+        let hidpi = graphics && self.device_scale() >= 2.0;
+        let style = if graphics { &self.graphics_style } else { &self.style };
+        if self.tiles.source().style != *style || self.tiles.source().hidpi != hidpi {
+            self.tiles.set_source(TileSource { style: style.clone(), hidpi });
+            self.cached = None;
+        }
+    }
+
+    /// The style in use now.
+    pub fn style(&self) -> &str {
+        &self.tiles.source().style
     }
 
     /// Uses the terminal's answers to capability queries (see
@@ -273,11 +296,12 @@ impl MapView {
         self.graphics_pending
     }
 
-    /// Changes the map style.
-    pub fn set_style(&mut self, style: &str) {
-        let hidpi = self.tiles.source().hidpi;
-        self.tiles.set_source(TileSource { style: style.to_owned(), hidpi });
-        self.cached = None;
+    /// Sets the styles of character-cell maps and of terminal graphics; the
+    /// one for the current mode is used.
+    pub fn set_styles(&mut self, style: &str, graphics_style: &str) {
+        self.style = style.to_owned();
+        self.graphics_style = graphics_style.to_owned();
+        self.apply_style();
     }
 
     /// Ratio of physical to logical pixels for terminal graphics, guessed from
@@ -794,6 +818,23 @@ mod tests {
             mode,
             ColorChoice::Auto,
         )
+    }
+
+    #[test]
+    fn style_follows_the_renderer() {
+        // The test terminal reports its cell size, so graphics can be forced.
+        let mut v = view(RendererChoice::Halfblock);
+        v.set_styles("mapbox/streets-v12", "mapbox/standard");
+        assert_eq!(v.style(), "mapbox/streets-v12");
+        v.set_render_choice(RendererChoice::Kitty, ColorChoice::Auto);
+        assert!(matches!(v.mode(), RenderMode::Graphics(_)));
+        assert_eq!(v.style(), "mapbox/standard");
+        // Changing the graphics style applies at once; the other waits.
+        v.set_styles("mapbox/dark-v11", "mapbox/standard-satellite");
+        assert_eq!(v.style(), "mapbox/standard-satellite");
+        assert!(v.tiles().source().is_satellite());
+        v.set_render_choice(RendererChoice::Halfblock, ColorChoice::Auto);
+        assert_eq!(v.style(), "mapbox/dark-v11");
     }
 
     #[test]

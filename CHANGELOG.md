@@ -4,6 +4,16 @@ All notable changes to AtlasTerm are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Mapbox Standard style: `map.graphics_style` (default `mapbox/standard`) is
+  used when the map is drawn with kitty, iTerm2 or Sixel graphics, and
+  `map.style` (default `mapbox/streets-v12`) with half blocks; the map
+  switches with the renderer. `mapbox/standard` and
+  `mapbox/standard-satellite` are among the presets in Settings.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
@@ -97,6 +107,7 @@ First release, by Cycl0o0.
   and a release workflow producing archives, Debian and RPM packages, a
   universal macOS binary, Windows executables and checksums.
 
+[Unreleased]: https://github.com/Cycl0o0/atlasterm/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.1.0
