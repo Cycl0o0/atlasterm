@@ -160,11 +160,11 @@ against `SHA256SUMS`:
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./atlasterm_0.4.0-1_amd64.deb
+sudo apt install ./atlasterm_0.5.0-1_amd64.deb
 # Fedora / openSUSE
-sudo rpm -i atlasterm-0.4.0-1.x86_64.rpm
+sudo rpm -i atlasterm-0.5.0-1.x86_64.rpm
 # Any platform: extract the archive and put the binary on your PATH
-tar -xzf atlasterm-v0.4.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf atlasterm-v0.5.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 On macOS, binaries downloaded with a browser are quarantined; run
