@@ -310,13 +310,14 @@ mod tests {
 
     #[tokio::test]
     async fn unreachable_daemon_is_reported() {
-        // Bind then drop to get a port that refuses connections.
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
+        // A port that refuses connections: a reserved one, which no server
+        // of a test running at the same time is ever given. (A port taken
+        // and freed can be: the provider would then reconnect to that
+        // server forever.)
+        let port = 1;
         let sink: Sink = Arc::new(|_| {});
-        let err = run("127.0.0.1".into(), port, sink, true).await.unwrap_err();
+        let attempt = tokio::time::timeout(Duration::from_secs(20), run("127.0.0.1".into(), port, sink, true));
+        let err = attempt.await.expect("gives up instead of trying again").unwrap_err();
         assert!(err.contains("cannot connect"), "{err}");
         assert!(!probe("127.0.0.1", port).await);
     }
