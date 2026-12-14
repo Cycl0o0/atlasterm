@@ -11,7 +11,7 @@ and your public IP address, as any HTTP request does.
 
 | Feature | Sent to Mapbox |
 |---|---|
-| Map display | Tile coordinates of the area you look at (raster tiles; vector tiles for the ASCII map) |
+| Map display | Tile coordinates of the area you look at (raster tiles; vector tiles for the braille and ASCII maps) |
 | Search | The text you typed and a nearby point to rank results (your position, or the map center when your position is unknown) |
 | Business search | Text and/or category, the search center and a bounding box |
 | Point information | The selected coordinates (reverse geocoding and nearby features) |

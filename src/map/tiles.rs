@@ -91,7 +91,7 @@ impl TileKind for TileSource {
     }
 }
 
-/// Mapbox Streets vector tiles, used for the ASCII map.
+/// Mapbox Streets vector tiles, used for text maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VectorSource {
     pub tileset: &'static str,
@@ -106,17 +106,19 @@ impl VectorSource {
         VectorSource { tileset: "mapbox.mapbox-streets-v8" }
     }
 
-    /// Layers the ASCII map uses; the rest of each tile is skipped.
-    pub const LAYERS: [&'static str; 10] = [
+    /// Layers text maps use; the rest of each tile is skipped.
+    pub const LAYERS: [&'static str; 12] = [
         "water",
         "waterway",
         "landuse",
         "landuse_overlay",
         "building",
+        "admin",
         "road",
         "poi_label",
         "place_label",
         "natural_label",
+        "airport_label",
         "transit_stop_label",
     ];
 }

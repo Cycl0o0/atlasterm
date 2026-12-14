@@ -35,6 +35,7 @@ fn app(dir: &tempfile::TempDir) -> App {
         cell_px: None,
         multiplexer: false,
         imageless: None,
+        braille_font: false,
         probe: None,
     };
     let mut config = Config::default();

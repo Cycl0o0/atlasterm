@@ -14,6 +14,7 @@ use crossterm::{cursor, execute, queue};
 use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Rect;
 use std::io::{self, Stdout, Write};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -42,6 +43,14 @@ fn setup(mouse: bool) -> io::Result<()> {
 
 fn draw(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    if std::mem::take(&mut app.repaint) {
+        // Resizing to the same size clears the screen and makes the next
+        // frame a full one (ratatui's `clear` would first ask the terminal
+        // for the cursor position).
+        let size = terminal.size()?;
+        terminal.resize(Rect::new(0, 0, size.width, size.height))?;
+        app.map.invalidate_graphics();
+    }
     terminal.draw(|frame| ui::draw(frame, app))?;
     let graphics = app.map.take_graphics_output();
     let extra = std::mem::take(&mut app.terminal_output);

@@ -43,17 +43,20 @@ positioning from GPS receivers or the operating system's location service.
 ## Features
 
 **Interactive map**
-- Real raster tiles from the Mapbox Static Tiles API, assembled seamlessly
-  (tiles are sampled in one global pixel space, so there are no gaps or seams
-  between them) and drawn with:
-  - terminal graphics (kitty graphics protocol, iTerm2 inline images or
-    Sixel) at full pixel resolution, where street labels are crisp;
-  - Unicode half blocks (two map pixels per character cell) in 24-bit,
-    256 or 16 colors, for any modern terminal;
-  - an ASCII map drawn from Mapbox vector tiles, for terminals without
-    Unicode or colors: roads as line drawings, water, parks and railways as
-    symbols, and the names of places, streets, stations and points of
-    interest written as text.
+- In terminals that display images: real raster tiles from the Mapbox
+  Static Tiles API, assembled seamlessly (tiles are sampled in one global
+  pixel space, so there are no gaps or seams between them) and drawn at full
+  pixel resolution with the kitty graphics protocol, iTerm2 inline images or
+  Sixel.
+- Everywhere else: a text map drawn from Mapbox vector tiles. With braille
+  characters, every cell holds 2×4 dots: roads, railways, paths, rivers and
+  borders are fine lines colored by class, water, woods, parks and buildings
+  are background colors, and the names of places, waters, streets, stations
+  and points of interest are written as real text, with road numbers as
+  shields. The same map exists in plain ASCII (`-` `|` `/` `\` `+` roads,
+  `~` water) for terminals without Unicode.
+- Optionally, the raster tiles as Unicode half blocks (two map pixels per
+  character cell) in 24-bit, 256 or 16 colors.
 - Panning (arrow keys or mouse drag), zooming (keys, mouse wheel at the
   cursor), window resizing, north-up orientation, scale bar, zoom level,
   center coordinates and Mapbox/OpenStreetMap attribution on screen.
@@ -307,6 +310,7 @@ Letter keys work in either case.
 | `Tab` | Switch focus between the map and the panel |
 | `Esc` | Leave a text field / detail, focus the map |
 | `Q`, `Ctrl+C` | Quit |
+| `Ctrl+L` | Clear and redraw the screen |
 | `c` / `y` / `k` | Copy coordinates / address / a map link (format in Settings) of the selection or result |
 | `t` | Information view: public transport departures near the selected point |
 | `o` / `d` | Set the selection or result as route origin / destination |
@@ -354,7 +358,7 @@ Map options:
   --geocode <QUERY>            Print the places matching QUERY and exit (see also `atlasterm geocode`)
   --reverse-geocode <LAT,LON>  Print the address at LAT,LON and exit (see also `atlasterm reverse`)
   --limit <N>                  Number of results printed by --geocode (1-10) [default: 5]
-  --renderer <NAME>            Map renderer: auto, kitty, iterm2, sixel, halfblock, ascii
+  --renderer <NAME>            Map renderer: auto, kitty, iterm2, sixel, halfblock, braille, ascii
   --color <DEPTH>              Color depth: auto, truecolor, 256, 16, none
   --style <STYLE>              Mapbox style as owner/style_id, e.g. mapbox/dark-v11
   --provider <NAME>            Position provider: auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual, none
@@ -391,26 +395,41 @@ atlasterm "geo:44.8378,-0.5792?z=16"
 | `kitty` | Full resolution | kitty, Ghostty (kitty graphics protocol) |
 | `iterm2` | Full resolution | iTerm2, WezTerm |
 | `sixel` | Full resolution, 216 colors dithered | foot, mlterm, xterm (`-ti vt340`), Windows Terminal 1.22+, … |
-| `halfblock` | 2 pixels per cell | Any terminal with Unicode and colors |
-| `ascii` | Line drawing and text, from vector data | Anything |
+| `braille` | Map drawn from vector data: 2×4 dots per cell for lines, background colors for areas, names as text | A UTF-8 terminal whose font has braille characters (most have) |
+| `ascii` | The same map with one ASCII symbol per cell, for terminals that cannot show braille | Anything |
+| `halfblock` | Raster tiles, 2 pixels per cell | Any terminal with Unicode and colors |
 
 At startup AtlasTerm asks the terminal what it supports: its device
 attributes (which announce Sixel), its Sixel color registers, its cell size
-in pixels and, except where the query would be printed, kitty graphics.
+in pixels and, except where the query would be printed, kitty graphics. It
+also writes one braille character and asks where the cursor went, which
+tells whether the terminal decodes UTF-8.
 `auto` (default) uses graphics only where they work: kitty graphics where the
 terminal confirms them (kitty, Ghostty), iTerm2 images in iTerm2 and WezTerm,
 Sixel where the terminal announces it (foot, mlterm, …), and only when the
 terminal reports its pixel size and is not inside tmux or screen. Otherwise
-it uses half blocks, or ASCII when the locale is not UTF-8 or colors are
-disabled.
+(Terminal.app, Termux, tmux, most SSH sessions…) it draws the braille map.
+The ASCII map is only what remains where braille cannot be shown: in a
+terminal that does not decode UTF-8 (the terminal's answer counts, not the
+locale, so a container or a remote session without `LANG` still gets
+braille; inside tmux or screen, which answer for themselves, the locale
+variables decide), or by choice (`--renderer ascii`) when a font has no
+braille characters. Two consoles whose fonts lack them keep half blocks:
+the Linux console and the old Windows console (not Windows Terminal).
 
-A graphics protocol can be forced with `--renderer` or in the settings, but
-not one the terminal says it lacks. Sixel is refused when the device
-attributes do not include it or the terminal has fewer than 232 color
+The Settings view lists the renderers this terminal can show, and says
+which one is in use: an image protocol appears there only where it is known
+to work, so that stepping through the list never switches on one the
+terminal lacks. `--renderer` and the configuration file can ask for any
+protocol, but not one the terminal says it lacks. Sixel is refused when the
+device attributes do not include it or the terminal has fewer than 232 color
 registers. kitty graphics are refused when the terminal does not confirm
-them. No image protocol is used in Terminal.app or the Linux console, which
-print image data as text. AtlasTerm then uses half blocks and says why in the
-status line; the Settings view shows the renderer in use.
+them. iTerm2 images cannot be asked about, and are used on request. No image
+protocol is used in Terminal.app, in the Linux console or in Termux before
+its image support (0.118), which print image data as text. AtlasTerm then
+falls back as `auto` does and says why in the status line. The screen is
+drawn in full after a change of renderer; `Ctrl+L` does the same at any
+time.
 
 Color depth (`auto`) follows `COLORTERM`, `TERM` and known terminals; set it
 explicitly (`truecolor`, `256`, `16`, `none`) if colors look wrong.
@@ -423,20 +442,39 @@ labels stay legible but large); zoom out to see a wider area. With terminal
 graphics the map is drawn at the terminal's pixel resolution, using @2x tiles
 on high-density displays.
 
-The ASCII map is not made from raster tiles, whose labels and icons become
-noise at one character per cell. It is drawn from Mapbox Streets vector tiles
-(the Vector Tiles API), with eight map pixels per character column: main
-roads appear at every zoom, secondary roads from zoom 13, tertiary roads from
-15, streets from 16, service roads and paths from 17, buildings from 19, and
-more points of interest as you zoom in. Names follow the configured
-language and are folded to plain ASCII when the terminal has no Unicode.
+The braille and ASCII maps are not made from raster tiles, whose labels and
+icons become noise when shown with characters. They are drawn from Mapbox
+Streets vector tiles (the Vector Tiles API), with eight map pixels per
+character column, so that a screen shows eight times the width of a
+half-block map and names have their usual size on it:
+
+- lines by class and color: motorways (from any zoom, wide from zoom 12),
+  trunk roads (from zoom 7 on the braille map), primary roads (9),
+  secondary roads (12), tertiary roads (14), streets (15), service roads
+  and dotted paths (16), the tunnels of main roads (dashed), railways
+  (dashed), ferries, rivers, canals and streams, country and regional
+  borders; the ASCII map, coarser, shows each class of road, railway and
+  waterway one zoom level later;
+- areas: water, woods, parks, sand, glaciers, and buildings from zoom 17
+  (18 in ASCII), as background colors on a dark map (with block characters
+  where an edge crosses a cell), or as symbols without colors;
+- text: countries, regions, towns and neighbourhoods, seas, rivers and
+  lakes, peaks, airports (their code from afar), stations and stops,
+  points of interest in the color of their kind, road numbers as shields
+  in their road sign's colors, and street names written along the streets.
+
+Names follow the configured language (`mapbox.language`) and are folded to
+plain ASCII when the terminal has no Unicode. Routes, public transport lines,
+tracks and the circle of the position's accuracy are drawn as lines of the
+same map.
 
 Styles: maps drawn with terminal graphics (kitty, iTerm2, Sixel) use
 `map.graphics_style`, by default **Mapbox Standard** (`mapbox/standard`),
 whose fine details need full resolution; maps drawn with half blocks use
 `map.style`, by default `mapbox/streets-v12`, whose bold roads stay legible
 at two pixels per character. AtlasTerm switches between them with the
-renderer; both are set in the Settings view. Presets: `mapbox/standard`,
+renderer; both are set in the Settings view. The braille and ASCII maps
+have their own colors and use no style. Presets: `mapbox/standard`,
 `standard-satellite`, `streets-v12`, `outdoors-v12`, `light-v11`,
 `dark-v11`, `satellite-streets-v12`, `satellite-v9`, `navigation-day-v1`,
 `navigation-night-v1`, or any style of your account (`username/style_id`).
@@ -461,11 +499,11 @@ Every key is optional. The full reference is in
 language = "en"                    # language of names and instructions
 
 [map]
-style = "mapbox/streets-v12"       # maps drawn with characters (half blocks)
+style = "mapbox/streets-v12"       # maps drawn with half blocks
 graphics_style = "mapbox/standard" # maps drawn with kitty, iTerm2 or Sixel graphics
 default_zoom = 14.0
 # default_location = "44.8378,-0.5792"   # unset: center on the first fix
-renderer = "auto"                  # auto, kitty, iterm2, sixel, halfblock, ascii
+renderer = "auto"                  # auto, kitty, iterm2, sixel, halfblock, braille, ascii
 color = "auto"                     # auto, truecolor, 256, 16, none
 
 [cache]
@@ -584,7 +622,8 @@ issues:
   limit; tiles are retried automatically.
 - **Garbled characters where the map should be** — the terminal does not
   support the selected graphics protocol but claims to (or AtlasTerm runs
-  inside a multiplexer that passes the claim on): use `--renderer halfblock`.
+  inside a multiplexer that passes the claim on): use `--renderer braille`.
+  `Ctrl+L` redraws a screen that something else wrote on.
 - **No position** — press `L` to see each provider's status;
   [docs/geolocation.md](docs/geolocation.md) explains each one.
 - **Logs** — see the log file path above; set `logging.level = "atlasterm=debug"`
@@ -595,13 +634,18 @@ issues:
 - **GeoClue needs a location agent:** GeoClue only answers while a location
   agent runs for the user (every desktop environment provides one). See
   [docs/geolocation.md](docs/geolocation.md) for headless systems.
-- **Public transport:** Mapbox has no transit routing, so this mode reports
-  that it is unavailable.
 - **Half-block maps** are limited by the terminal grid: labels are drawn at
   the tile's pixel size, which is large on screen. Terminal graphics show the
-  map at full resolution; the ASCII map writes names as text.
-- **Terminal.app** (macOS) has no image protocol, so maps there use half
-  blocks or ASCII.
+  map at full resolution; the braille and ASCII maps write names as text.
+- **Braille maps** depend on the font: some draw braille dots very small,
+  which makes lines faint (the ASCII map, or another font, helps), and a
+  cell has one line color, so lines of different classes sharing a cell
+  take the color of the most important.
+- **Terminal.app** (macOS) and Termux 0.118 have no image protocol, so
+  maps there are text maps (or half blocks).
+- **Windows:** the native build draws no images, because the console does
+  not tell the size of a character in pixels; maps there are braille maps
+  (or half blocks, or ASCII).
 - **Android:** the pre-built binary is for 64-bit ARM only, and runs in
   Termux (not as an Android app).
 - **Navigation** is drawn north-up (the map does not turn with you), and

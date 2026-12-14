@@ -30,9 +30,9 @@ exercised.
 | Tile downloads, validation, deduplication, cache reuse, cancellation, failures | `tests/tiles.rs` |
 | Rasterization, color quantization | `src/map/raster.rs`, `src/map/renderer.rs` |
 | Vector tile decoding (points, lines, polygons, values, malformed data) | `src/map/mvt.rs` |
-| ASCII map: roads, water, labels, label placement at the edges, road glyphs | `src/map/ascii.rs` |
+| Text maps (braille, ASCII): lines as dots, areas as backgrounds and block characters, routes above roads, the accuracy circle, labels and their placement at the edges, street names along sloping streets, shields, borders, wide characters, road symbols, readable colors | `src/map/textmap.rs` |
 | kitty / iTerm2 / Sixel encoding (decoded back and compared) | `src/map/graphics.rs` |
-| Terminal capability detection, query answers, refusal of unsupported protocols (Terminal.app, Linux console) | `src/map/caps.rs` |
+| Terminal capability detection, query answers, UTF-8 decoding told by the cursor position, refusal of unsupported protocols (Terminal.app, Linux console, Termux 0.118), renderers offered in the settings | `src/map/caps.rs` |
 | Core Location helper protocol | `src/geolocation/macos.rs` |
 | Termux:API messages, streamed JSON, request loop with a fake `termux-location`, refusals | `src/geolocation/termux.rs` |
 | Android trust store: system stores, Termux bundle, `SSL_CERT_FILE` | `src/api/mapbox/roots.rs` |
@@ -55,7 +55,7 @@ exercised.
 | Business search radius filtering | `src/places/mod.rs`, `tests/api_mock.rs` |
 | Favorites and atomic writes | `src/storage/mod.rs` |
 | Command line: help, version, errors, invalid arguments and tokens | `src/cli.rs`, `tests/cli.rs` |
-| Interface at many terminal sizes (including too small), every view, keyboard, mouse, settings persistence | `tests/ui.rs` |
+| Interface at many terminal sizes (including too small), every view, keyboard, mouse, settings persistence, the braille map without images, the renderers a terminal is offered, redrawing the screen | `tests/ui.rs` |
 
 `tests/live_daemons.rs` contains tests against real gpsd and GeoClue
 daemons. They are ignored by default.
@@ -95,7 +95,7 @@ ATLASTERM_TEST_EXPECT=44.8378,-0.5792 \
 Things the automated tests cannot see:
 
 - **Rendering in real terminals.** Run `atlasterm --location 44.8378,-0.5792`
-  with each renderer (`--renderer kitty|iterm2|sixel|halfblock|ascii`) and
+  with each renderer (`--renderer kitty|iterm2|sixel|halfblock|braille|ascii`) and
   color depth (`--color truecolor|256|16|none`), pan across tile borders,
   zoom in and out, resize the window, open every view.
 - **Live Mapbox data.** `atlasterm --geocode "Eiffel Tower"` and
@@ -114,5 +114,10 @@ Things the automated tests cannot see:
 - **MCP clients.** `claude mcp add atlasterm -- atlasterm mcp`, then ask for
   places, routes and departures.
 - **Terminals without image support.** In Terminal.app, `--renderer sixel`
-  must give half blocks with a message and no escape sequences printed on
-  the screen, also when Sixel is chosen in the settings.
+  must give the braille map with a message and no escape sequences printed
+  on the screen, also when Sixel is chosen in the settings.
+- **Locales.** `LANG=C atlasterm` in a UTF-8 terminal must still give the
+  braille map (and the ASCII map inside tmux started the same way).
+- **Fonts.** The braille map in the terminals you care about: dots that
+  line up from cell to cell, block characters at the edges of water and
+  parks, markers (`●`, `▣`) one cell wide.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Character-cell map output: Unicode half blocks (two pixels per cell) in
 //! 24-bit, 256 or 16 colors, and the color quantizers shared by the
-//! interface. (The ASCII map is drawn from vector data, see `ascii.rs`.)
+//! interface. (Text maps are drawn from vector data, see `textmap.rs`.)
 
 use crate::map::caps::ColorDepth;
 use crate::map::raster::{Frame, Rgb};

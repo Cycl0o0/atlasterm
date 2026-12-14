@@ -67,7 +67,7 @@ pub struct Cli {
     #[arg(long, value_name = "N", default_value_t = 5, value_parser = clap::value_parser!(u8).range(1..=10))]
     pub limit: u8,
 
-    /// Map renderer: auto, kitty, iterm2, sixel, halfblock, ascii
+    /// Map renderer: auto, kitty, iterm2, sixel, halfblock, braille, ascii
     #[arg(long, value_name = "NAME")]
     pub renderer: Option<RendererChoice>,
 

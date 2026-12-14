@@ -39,7 +39,7 @@ src/
 │   ├── compose.rs     assembling the view from tiles
 │   ├── renderer.rs    half-block output, color quantization
 │   ├── mvt.rs         Mapbox Vector Tile (protobuf) decoder
-│   ├── ascii.rs       the ASCII map, drawn from vector tiles
+│   ├── textmap.rs     text maps (braille, ASCII), drawn from vector tiles
 │   ├── graphics.rs    kitty, iTerm2 and Sixel encoders
 │   ├── caps.rs        terminal capabilities: environment, queries, renderer choice
 │   └── mod.rs         MapView: ties the pipeline together
@@ -79,10 +79,16 @@ positions as JSON lines over a Unix socket to a thread in AtlasTerm.
 
 Before the loop starts, `tui.rs` asks the terminal for its device
 attributes, Sixel color registers and cell size, and for kitty graphics
-support except in terminals that would print that query (`caps.rs`). The
-answers are read straight from the terminal before the event reader exists,
-and decide which graphics protocols may be used, even when they are only
-chosen later in the settings. The screen is cleared afterwards, in case the
+support except in terminals that would print that query (`caps.rs`). It
+also writes a braille character (three bytes in UTF-8) in the corner of the
+screen and asks for the cursor position: one column further means that the
+terminal decodes UTF-8, three that it takes every byte for a character.
+That answer replaces the guess made from the locale variables, except
+inside tmux or screen, which answer for their own screen whatever they send
+to the terminal behind them. The answers are read straight from the
+terminal before the event reader exists, and decide whether Unicode and
+which graphics protocols may be used, even when a renderer is only chosen
+later in the settings. The screen is cleared afterwards, in case the
 terminal printed a query it did not understand.
 
 ## Map pipeline
@@ -92,7 +98,7 @@ terminal printed a query it did not understand.
    per cell column and two per row for half blocks, or the cell size in
    pixels for terminal graphics (capped at 3 megapixels except for Sixel,
    whose height is a multiple of six; the terminal scales the image). The
-   ASCII map uses its own path, described below.
+   braille and ASCII maps use their own path, described below.
 2. **Tile zoom.** Mapbox 512-pixel tiles (1024 with `@2x` on high-density
    displays) are requested at the zoom whose pixels are at least as dense as
    the output and at most twice as dense. At whole zoom levels the copy is
@@ -120,22 +126,53 @@ terminal printed a query it did not understand.
    raster size, loaded tiles and overlays are unchanged; terminal graphics
    are re-sent only when the frame or the area changes.
 
-### ASCII map
+### Text maps
 
-Raster tiles do not survive being reduced to one character per cell, so the
-ASCII renderer (`ascii.rs`) draws from Mapbox Streets v8 vector tiles
-(`/v4/mapbox.mapbox-streets-v8/{z}/{x}/{y}.vector.pbf`, decoded by `mvt.rs`
-and loaded by the same `TileManager` as raster tiles). Each cell spans eight
-map pixels across and sixteen down. Areas are filled by scanline (water `~`,
-vegetation `,`, buildings `:` from zoom 19), lines are traced through the
-cells they cross; a road cell gets `-`, `|`, `/` or `\` from the direction
-of the roads through it and `+` where directions meet, railways `#`, paths
-`.`. Road classes appear from a minimum zoom each, like a map style. Labels
-(places, natural features, stations with `o`, points of interest with `*`)
-are placed by importance and distance from the center without overlapping;
-street names are written along the longest horizontal stretch of their
-road. The result is cached until the view or the loaded tiles change; while
-tiles load, a loaded ancestor tile stands in.
+Raster tiles do not survive being reduced to characters, so the braille and
+ASCII maps (`textmap.rs`) are drawn from Mapbox Streets v8 vector tiles
+(`/v4/mapbox.mapbox-streets-v8/{z}/{x}/{y}.vector.pbf`, loaded by the same
+`TileManager` as raster tiles and decoded by `mvt.rs`, which keeps only the
+twelve layers that are drawn). Each cell spans eight map pixels across and
+sixteen down, and holds a grid of dots: 2×4 with braille characters, one in
+ASCII.
+
+1. **Areas** are filled by scanline, one ground per dot: land, sand, ice,
+   wood, park, building or water, the later ones covering the earlier.
+2. **Lines** are traced dot by dot: borders, waterways, ferries, railways,
+   paths and roads, each class from a minimum zoom, like a map style (one
+   level earlier with braille, whose dots resolve more). Paths, railways,
+   ferries, tunnels and regional borders are dashed, with dashes counted
+   from the map's corner so that the pieces of a line agree; motorways and
+   trunk roads are two dots wide from zoom 12. Where lines cross, the dot
+   goes to the more important class. Routes, public transport lines,
+   tracks and the dotted circle of the position's accuracy are lines of
+   the same canvas, above the roads.
+3. **Cells** are composed from their dots. With braille, the dots holding
+   a line make the character (`U+2800` plus one bit per dot), in the color
+   of the cell's most important line, on the background color of the
+   cell's main ground. A cell without a line that the edge of an area
+   crosses gets a quadrant block character (`▌`, `▞`, `▟`…) in the color
+   of its second ground. In ASCII a road cell gets `-`, `|`, `/` or `\`
+   from the directions of the roads through it and `+` where directions
+   meet, railways `#`, paths and borders `.`, waterways `~`, and areas are
+   filled with a symbol (water `~`, vegetation `,`, buildings `:`) on
+   their background color. Without colors both maps show areas by these
+   symbols alone.
+4. **Texts** are kept apart from the cells and written over them, so that
+   wide characters keep their width. Places, waters and landforms,
+   airports, road numbers (shields with the colors named by the `shield`
+   and `shield_text_color` of the data), stations and points of interest
+   with a marker are placed by importance, then by distance from the
+   center, without overlapping. Street names come last: the pieces of a
+   road with one name are joined, and the name is written along a level
+   stretch of it or, where the street slopes, stepping one row between
+   words.
+
+Colors come from one palette for 24-bit terminals and another, made of
+colors of the xterm palette, for 256 and 16 colors, where dark shades would
+otherwise be rounded to gray. The result is cached until the view, the
+loaded tiles or the lines drawn over the map change; while tiles load, a
+loaded ancestor tile stands in.
 
 ## Tile loading
 
@@ -175,7 +212,7 @@ network, invalid response) that the interface turns into messages.
 | Search (all kinds), business search | Search Box `/search/searchbox/v1/forward`, `/category/{id}`, `/list/category` |
 | Reverse geocoding (selected point, your position) | Geocoding v6 `/search/geocode/v6/reverse` |
 | Routes | Directions v5 `/directions/v5/mapbox/{profile}/{coordinates}` |
-| ASCII map | Vector Tiles `/v4/mapbox.mapbox-streets-v8/{z}/{x}/{y}.vector.pbf` |
+| Braille and ASCII maps | Vector Tiles `/v4/mapbox.mapbox-streets-v8/{z}/{x}/{y}.vector.pbf` |
 | Nearby features, elevation | Tilequery `/v4/mapbox.mapbox-streets-v8,mapbox.mapbox-terrain-v2/tilequery/{lon},{lat}.json` |
 | Token check | Tokens `/tokens/v2` |
 

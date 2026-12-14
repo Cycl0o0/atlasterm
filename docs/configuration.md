@@ -31,12 +31,12 @@ Settings view.
 
 | Key | Default | Description |
 |---|---|---|
-| `style` | `"mapbox/streets-v12"` | Mapbox style of maps drawn with characters (half blocks), `owner/style_id`. Presets offered in Settings: `mapbox/streets-v12`, `mapbox/standard`, `mapbox/standard-satellite`, `mapbox/outdoors-v12`, `mapbox/light-v11`, `mapbox/dark-v11`, `mapbox/satellite-streets-v12`, `mapbox/satellite-v9`, `mapbox/navigation-day-v1`, `mapbox/navigation-night-v1`. Styles of your own account work too. |
+| `style` | `"mapbox/streets-v12"` | Mapbox style of maps drawn with half blocks, `owner/style_id`. The braille and ASCII maps have their own colors and use no style. Presets offered in Settings: `mapbox/streets-v12`, `mapbox/standard`, `mapbox/standard-satellite`, `mapbox/outdoors-v12`, `mapbox/light-v11`, `mapbox/dark-v11`, `mapbox/satellite-streets-v12`, `mapbox/satellite-v9`, `mapbox/navigation-day-v1`, `mapbox/navigation-night-v1`. Styles of your own account work too. |
 | `graphics_style` | `"mapbox/standard"` | Mapbox style of maps drawn with terminal graphics (kitty, iTerm2, Sixel), at full resolution: Mapbox Standard by default, whose thin lines and small labels suit it better than half blocks. Same presets. `--style` sets both styles for the session. |
 | `default_zoom` | `14.0` | Zoom used at startup with `default_location`, and when centering on the first position fix. Range 0–22 (256-pixel web map convention). |
 | `default_location` | unset | Start position as `"lat,lon"`. When unset, the world is shown until the first position fix, then the map centers on it. Settings › *Start view* stores the current view here. |
-| `renderer` | `"auto"` | `auto`, `kitty`, `iterm2`, `sixel`, `halfblock`, `ascii`. See [Map rendering](../README.md#map-rendering). |
-| `color` | `"auto"` | `auto`, `truecolor`, `256`, `16`, `none`. Used by the half-block and ASCII renderers and the interface. |
+| `renderer` | `"auto"` | `auto`, `kitty`, `iterm2`, `sixel`, `halfblock`, `braille`, `ascii`. `auto` uses images where the terminal shows them and the braille map elsewhere. See [Map rendering](../README.md#map-rendering). |
+| `color` | `"auto"` | `auto`, `truecolor`, `256`, `16`, `none`. Used by the maps drawn with characters (braille, ASCII, half blocks) and the interface. Without colors, the braille and ASCII maps show areas as symbols. |
 
 ## `[cache]`
 

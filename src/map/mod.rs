@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The interactive map: tiles → composed frame → overlays → terminal.
 
-pub mod ascii;
 pub mod cache;
 pub mod caps;
 pub mod compose;
@@ -10,29 +9,31 @@ pub mod mvt;
 pub mod projection;
 pub mod raster;
 pub mod renderer;
+pub mod textmap;
 pub mod tiles;
 pub mod viewport;
 
-use crate::map::ascii::AsciiMap;
 use crate::map::caps::{ColorChoice, ColorDepth, GraphicsProtocol, RenderMode, RendererChoice, TerminalCaps};
 use crate::map::graphics::GraphicsEncoder;
 use crate::map::mvt::VectorTile;
 use crate::map::raster::TileImage;
 use crate::map::raster::{Frame, Rgb};
+use crate::map::textmap::{Charset, OverlayKind, OverlayLine, Palette, TextMap};
 use crate::map::tiles::{NetworkState, TileLoaded, TileManager, TileSource, VECTOR_MAX_ZOOM, VectorSource};
 use crate::map::viewport::{RasterSpec, ScreenTransform, Viewport};
 use crate::utils::LatLon;
 use crate::utils::format::{self, Units};
+use crate::utils::geodesy;
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::{Color, Modifier, Style};
 use std::sync::Arc;
 
 /// Upper bound on graphics frame size; larger areas are rendered at a lower
 /// resolution and scaled by the terminal (kitty, iTerm2).
 const MAX_GRAPHICS_PIXELS: u32 = 3_000_000;
-/// Raster pixels per world pixel for the ASCII map (one cell = 8×16 px).
-const ASCII_SCALE: f64 = 1.0 / 8.0;
+/// Raster pixels per world pixel for text maps (one cell = 8×16 px).
+const TEXT_SCALE: f64 = 1.0 / 8.0;
 /// Minimum interval between Sixel or iTerm2 images.
 const GRAPHICS_PACE: std::time::Duration = std::time::Duration::from_millis(150);
 
@@ -51,6 +52,10 @@ const FAVORITE: Rgb = [235, 170, 0];
 const TRACK: Rgb = [170, 60, 200];
 /// Walking parts of a public transport route.
 pub const ROUTE_WALK: Rgb = [110, 110, 120];
+/// Routes and tracks on text maps, whose background is dark.
+const TEXT_ROUTE: Rgb = [72, 156, 255];
+const TEXT_ROUTE_ALTERNATIVE: Rgb = [150, 160, 186];
+const TEXT_TRACK: Rgb = [218, 122, 242];
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
 
@@ -114,23 +119,27 @@ struct FrameKey {
     mode: RenderMode,
 }
 
-/// State of the map widget.
-/// Inputs of a cached ASCII map.
+/// Inputs of a cached text map.
 #[derive(Debug, Clone, PartialEq)]
-struct AsciiKey {
+struct TextKey {
     center: LatLon,
     zoom: f64,
     size: (u16, u16),
     revision: u64,
     unicode: bool,
+    charset: Charset,
+    depth: ColorDepth,
+    /// Routes and tracks, drawn as part of the map.
+    lines: Vec<(Arc<[LatLon]>, Rgb, OverlayKind)>,
 }
 
+/// State of the map widget.
 pub struct MapView {
     viewport: Viewport,
     tiles: TileManager<TileSource>,
-    /// Vector tiles, for the ASCII map.
+    /// Vector tiles, for text maps.
     vectors: TileManager<VectorSource>,
-    ascii_cache: Option<(AsciiKey, AsciiMap)>,
+    text_cache: Option<(TextKey, TextMap)>,
     /// Vector tile property holding names in the wanted language.
     name_key: String,
     caps: TerminalCaps,
@@ -171,7 +180,7 @@ impl MapView {
             style,
             tiles,
             vectors,
-            ascii_cache: None,
+            text_cache: None,
             name_key: "name_en".to_owned(),
             caps,
             renderer,
@@ -215,14 +224,14 @@ impl MapView {
 
     /// State of the downloads the current renderer depends on.
     pub fn network_state(&self) -> NetworkState {
-        if self.mode == RenderMode::Ascii { self.vectors.state() } else { self.tiles.state() }
+        if self.mode.is_text() { self.vectors.state() } else { self.tiles.state() }
     }
 
-    /// Language of names on the ASCII map (IETF tag, e.g. `en`).
+    /// Language of names on text maps (IETF tag, e.g. `en`).
     pub fn set_language(&mut self, language: &str) {
         let primary = language.split(['-', '_']).next().unwrap_or("en").to_lowercase();
         self.name_key = format!("name_{primary}");
-        self.ascii_cache = None;
+        self.text_cache = None;
     }
 
     pub fn mode(&self) -> RenderMode {
@@ -338,13 +347,12 @@ impl MapView {
                 }
                 RasterSpec { width: w as u32, height: h as u32, scale }
             }
-            // ASCII is drawn from vector data: a cell covers what it would on
-            // an ordinary map shown at the terminal's resolution (8×16 px).
-            RenderMode::Ascii => RasterSpec {
-                width: area.width.max(1) as u32,
-                height: area.height.max(1) as u32 * 2,
-                scale: ASCII_SCALE,
-            },
+            // Text maps are drawn from vector data: a cell covers what it
+            // would on an ordinary map shown at the terminal's resolution
+            // (8×16 px), so that names have their usual size on it.
+            RenderMode::Ascii | RenderMode::Braille => {
+                RasterSpec { width: area.width.max(1) as u32, height: area.height.max(1) as u32 * 2, scale: TEXT_SCALE }
+            }
             _ => RasterSpec { width: area.width.max(1) as u32, height: area.height.max(1) as u32 * 2, scale: 1.0 },
         }
     }
@@ -455,8 +463,8 @@ impl MapView {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        if self.mode == RenderMode::Ascii {
-            self.render_ascii(area, buf, overlay);
+        if self.mode.is_text() {
+            self.render_text(area, buf, overlay);
             return;
         }
         let spec = self.raster_spec(area);
@@ -493,7 +501,7 @@ impl MapView {
                 renderer::halfblock(frame, area, buf, self.depth);
                 draw_cells(Some(frame), &self.viewport.transform(spec), area, buf, overlay, false, self.depth);
             }
-            RenderMode::Ascii => unreachable!("drawn by render_ascii"),
+            RenderMode::Ascii | RenderMode::Braille => unreachable!("drawn by render_text"),
             RenderMode::Graphics(_) => {
                 for y in area.top()..area.bottom() {
                     for x in area.left()..area.right() {
@@ -524,23 +532,51 @@ impl MapView {
 }
 
 impl MapView {
-    /// The ASCII map, drawn from vector tiles (see [`ascii`]).
-    fn render_ascii(&mut self, area: Rect, buf: &mut Buffer, overlay: &Overlay) {
+    /// A text map, drawn from vector tiles (see [`textmap`]).
+    fn render_text(&mut self, area: Rect, buf: &mut Buffer, overlay: &Overlay) {
+        let charset = if self.mode == RenderMode::Braille { Charset::Braille } else { Charset::Ascii };
         let spec = self.raster_spec(area);
         let transform = self.viewport.transform(spec);
         let zoom = self.viewport.zoom();
-        let key = AsciiKey {
+        // The circle around the position, tracks, then the other routes,
+        // then the selected one on top.
+        let mut lines: Vec<(Arc<[LatLon]>, Rgb, OverlayKind)> = Vec::new();
+        if let Some(loc) = overlay.location
+            && let Some(accuracy) = loc.accuracy_m.filter(|a| *a > 0.0)
+            // From a radius that clears the position's own marker.
+            && (1.5..20_000.0).contains(&(accuracy / transform.meters_per_px()))
+        {
+            let ring: Arc<[LatLon]> =
+                (0..=72).map(|i| geodesy::destination(loc.position, f64::from(i) * 5.0, accuracy)).collect();
+            let color = textmap::visible_on_dark(if loc.approximate { LOCATION_APPROX } else { LOCATION });
+            lines.push((ring, color, OverlayKind::Accuracy));
+        }
+        lines.extend(overlay.tracks.iter().map(|t| (t.clone(), TEXT_TRACK, OverlayKind::Track)));
+        let mut routes: Vec<&RouteLine> = overlay.routes.iter().collect();
+        routes.sort_by_key(|r| r.selected);
+        for route in routes {
+            lines.push(if route.selected {
+                let color = route.color.map_or(TEXT_ROUTE, textmap::visible_on_dark);
+                (route.points.clone(), color, OverlayKind::Route)
+            } else {
+                (route.points.clone(), TEXT_ROUTE_ALTERNATIVE, OverlayKind::Alternative)
+            });
+        }
+        let key = TextKey {
             center: self.viewport.center(),
             zoom,
             size: (area.width, area.height),
             revision: self.vectors.revision(),
             unicode: self.caps.unicode,
+            charset,
+            depth: self.depth,
+            lines,
         };
-        if self.ascii_cache.as_ref().map(|(k, _)| k) != Some(&key) {
+        if self.text_cache.as_ref().map(|(k, _)| k) != Some(&key) {
             // Vector tiles are made for 512-pixel display: zoom z of the
             // web map convention uses tiles of zoom z - 1.
             let z = ((zoom - 1.0).floor() as i64).clamp(0, VECTOR_MAX_ZOOM as i64) as u8;
-            debug_assert_eq!(spec.scale, ASCII_SCALE);
+            debug_assert_eq!(spec.scale, TEXT_SCALE);
             let visible = transform.visible_tiles(z);
             self.vectors.request(&visible);
             let mut tiles = Vec::new();
@@ -563,35 +599,60 @@ impl MapView {
                 }
             }
             self.loading = missing;
-            let options = ascii::Options { zoom, name_key: &self.name_key, unicode: self.caps.unicode };
-            let map = ascii::render(&tiles, &transform, area.width as usize, area.height as usize, &options);
-            self.ascii_cache = Some((key, map));
+            let palette = match self.depth {
+                ColorDepth::Truecolor => Some(&Palette::TRUECOLOR),
+                ColorDepth::Ansi256 | ColorDepth::Ansi16 => Some(&Palette::INDEXED),
+                ColorDepth::Mono => None,
+            };
+            let options =
+                textmap::Options { zoom, name_key: &self.name_key, unicode: self.caps.unicode, charset, palette };
+            let overlay_lines: Vec<OverlayLine<'_>> = key
+                .lines
+                .iter()
+                .map(|(points, color, kind)| OverlayLine { points, color: *color, kind: *kind })
+                .collect();
+            let map = textmap::render(
+                &tiles,
+                &transform,
+                area.width as usize,
+                area.height as usize,
+                &options,
+                &overlay_lines,
+            );
+            self.text_cache = Some((key, map));
         }
-        let (_, map) = self.ascii_cache.as_ref().expect("map drawn above");
+        let (_, map) = self.text_cache.as_ref().expect("map drawn above");
+        let depth = self.depth;
+        let color = |c: Rgb| if depth == ColorDepth::Mono { Color::Reset } else { renderer::to_color(c, depth) };
         for row in 0..area.height {
             for col in 0..area.width {
-                let glyph = map.get(col as usize, row as usize);
-                if let Some(cell) = buf.cell_mut((area.x + col, area.y + row)) {
-                    match glyph {
-                        Some(g) => {
-                            let fg = if self.depth == ColorDepth::Mono {
-                                Color::Reset
-                            } else {
-                                renderer::to_color(g.color, self.depth)
-                            };
-                            cell.set_char(g.ch).set_fg(fg).set_bg(Color::Reset);
-                            if g.bold {
-                                cell.modifier.insert(Modifier::BOLD);
-                            }
-                        }
-                        None => {
-                            cell.set_char(' ').set_fg(Color::Reset).set_bg(Color::Reset);
-                        }
-                    }
+                let (Some(glyph), Some(cell)) =
+                    (map.get(col as usize, row as usize), buf.cell_mut((area.x + col, area.y + row)))
+                else {
+                    continue;
+                };
+                cell.set_char(glyph.ch).set_fg(color(glyph.fg)).set_bg(glyph.bg.map_or(Color::Reset, color));
+                if glyph.bold {
+                    cell.modifier.insert(Modifier::BOLD);
                 }
             }
         }
-        draw_cells(None, &transform, area, buf, overlay, true, self.depth);
+        // Names, markers and shields, over the cells: only shields change
+        // the background.
+        for text in &map.texts {
+            if text.row >= area.height || text.col >= area.width {
+                continue;
+            }
+            let mut style = Style::default().fg(color(text.fg));
+            if let Some(bg) = text.bg.filter(|_| depth != ColorDepth::Mono) {
+                style = style.bg(color(bg));
+            }
+            // The cells underneath may be bold (main roads): say which.
+            style = if text.bold { style.add_modifier(Modifier::BOLD) } else { style.remove_modifier(Modifier::BOLD) };
+            let room = (area.width - text.col) as usize;
+            buf.set_stringn(area.x + text.col, area.y + text.row, &text.text, room, style);
+        }
+        draw_cells(None, &transform, area, buf, overlay, charset == Charset::Ascii, self.depth);
     }
 }
 
@@ -600,39 +661,36 @@ impl MapView {
 /// glyphs, see [`draw_cells`]).
 fn draw_pixels(frame: &mut Frame, t: &ScreenTransform, overlay: &Overlay, mode: RenderMode, scale: f64) {
     let graphics = matches!(mode, RenderMode::Graphics(_));
-    let ascii = mode == RenderMode::Ascii;
     if let Some(loc) = overlay.location
         && let Some(acc) = loc.accuracy_m.filter(|a| *a > 0.0)
     {
         let radius = acc / t.meters_per_px();
         let color = if loc.approximate { LOCATION_APPROX } else { LOCATION };
         let center = t.to_screen(loc.position);
-        if radius > 3.0 && radius < 20_000.0 && !ascii {
+        if radius > 3.0 && radius < 20_000.0 {
             let width = if graphics { 2.0 * scale } else { 1.0 };
             frame.circle(center, radius, width, color, 0.8);
         }
     }
-    if !ascii {
-        for track in &overlay.tracks {
-            let points = t.line_to_screen(track);
-            frame.polyline(&points, if graphics { 3.0 * scale } else { 1.0 }, TRACK, graphics);
-        }
-        // Alternatives first so the selected route is on top.
-        let mut routes: Vec<&RouteLine> = overlay.routes.iter().collect();
-        routes.sort_by_key(|r| r.selected);
-        for route in routes {
-            let points = t.line_to_screen(&route.points);
-            if graphics {
-                if route.selected {
-                    frame.polyline(&points, 7.0 * scale, ROUTE_CASING, true);
-                    frame.polyline(&points, 4.5 * scale, route.color.unwrap_or(ROUTE), true);
-                } else {
-                    frame.polyline(&points, 4.0 * scale, ROUTE_ALTERNATIVE, true);
-                }
+    for track in &overlay.tracks {
+        let points = t.line_to_screen(track);
+        frame.polyline(&points, if graphics { 3.0 * scale } else { 1.0 }, TRACK, graphics);
+    }
+    // Alternatives first so the selected route is on top.
+    let mut routes: Vec<&RouteLine> = overlay.routes.iter().collect();
+    routes.sort_by_key(|r| r.selected);
+    for route in routes {
+        let points = t.line_to_screen(&route.points);
+        if graphics {
+            if route.selected {
+                frame.polyline(&points, 7.0 * scale, ROUTE_CASING, true);
+                frame.polyline(&points, 4.5 * scale, route.color.unwrap_or(ROUTE), true);
             } else {
-                let color = if route.selected { route.color.unwrap_or(ROUTE) } else { ROUTE_ALTERNATIVE };
-                frame.polyline(&points, 1.0, color, false);
+                frame.polyline(&points, 4.0 * scale, ROUTE_ALTERNATIVE, true);
             }
+        } else {
+            let color = if route.selected { route.color.unwrap_or(ROUTE) } else { ROUTE_ALTERNATIVE };
+            frame.polyline(&points, 1.0, color, false);
         }
     }
     if !graphics {
@@ -673,7 +731,8 @@ fn draw_pixels(frame: &mut Frame, t: &ScreenTransform, overlay: &Overlay, mode: 
     }
 }
 
-/// Markers and crosshair as character glyphs (half-block and ASCII modes).
+/// Markers and crosshair as character glyphs (half-block and text maps).
+/// `frame` is the raster under the cells, when there is one.
 fn draw_cells(
     frame: Option<&Frame>,
     t: &ScreenTransform,
@@ -695,38 +754,22 @@ fn draw_cells(
         let under =
             frame.map(|f| renderer::average(f.get(col as u32, row as u32 * 2), f.get(col as u32, row as u32 * 2 + 1)));
         if let Some(cell) = buf.cell_mut((area.x + col, area.y + row)) {
-            let bg_color = match (bg, under) {
-                (Some(b), _) => renderer::to_color(b, depth),
-                (None, Some(u)) if depth != ColorDepth::Mono => renderer::to_color(u, depth),
-                _ => Color::Reset,
-            };
             let fg_color = if depth == ColorDepth::Mono { Color::Reset } else { renderer::to_color(fg, depth) };
-            cell.set_symbol(symbol).set_fg(fg_color).set_bg(bg_color);
+            cell.set_symbol(symbol).set_fg(fg_color);
+            match (bg, under) {
+                _ if depth == ColorDepth::Mono => {}
+                (Some(b), _) => {
+                    cell.set_bg(renderer::to_color(b, depth));
+                }
+                (None, Some(u)) => {
+                    cell.set_bg(renderer::to_color(u, depth));
+                }
+                // On a text map the cell keeps the map's background.
+                (None, None) => {}
+            }
             cell.modifier.insert(Modifier::BOLD);
         }
     };
-    if ascii {
-        for track in &overlay.tracks {
-            let points = t.line_to_screen(track);
-            for w in points.windows(2) {
-                for cell in cell_line((w[0].0, w[0].1 / 2.0), (w[1].0, w[1].1 / 2.0), area) {
-                    put(cell, "%", TRACK, None);
-                }
-            }
-        }
-        let mut routes: Vec<&RouteLine> = overlay.routes.iter().collect();
-        routes.sort_by_key(|r| r.selected);
-        for route in routes {
-            let points = t.line_to_screen(&route.points);
-            let (symbol, color) =
-                if route.selected { ("*", route.color.unwrap_or(ROUTE)) } else { (".", ROUTE_ALTERNATIVE) };
-            for w in points.windows(2) {
-                for cell in cell_line((w[0].0, w[0].1 / 2.0), (w[1].0, w[1].1 / 2.0), area) {
-                    put(cell, symbol, color, None);
-                }
-            }
-        }
-    }
     if let Some(loc) = overlay.location {
         let color = if loc.approximate { LOCATION_APPROX } else { LOCATION };
         put(to_cell(loc.position), if ascii { "@" } else { "●" }, WHITE, Some(color));
@@ -742,51 +785,15 @@ fn draw_cells(
             MarkerKind::Origin => ("A", WHITE, Some(ORIGIN)),
             MarkerKind::Destination => ("B", WHITE, Some(DESTINATION)),
             MarkerKind::Favorite => (if ascii { "*" } else { "★" }, FAVORITE, None),
-            MarkerKind::Waypoint => (if ascii { "o" } else { "◇" }, TRACK, None),
+            MarkerKind::Waypoint => {
+                (if ascii { "o" } else { "◇" }, if frame.is_some() { TRACK } else { TEXT_TRACK }, None)
+            }
         };
         put(to_cell(marker.position), symbol, fg, bg);
     }
     if let Some(cursor) = overlay.cursor {
         put(to_cell(cursor), if ascii { "+" } else { "╋" }, [255, 230, 0], None);
     }
-}
-
-/// Cells along a segment given in cell coordinates (Bresenham), clipped to
-/// the area.
-fn cell_line(a: (f64, f64), b: (f64, f64), area: Rect) -> Vec<(i64, i64)> {
-    let (mut x0, mut y0) = (a.0.floor() as i64, a.1.floor() as i64);
-    let (x1, y1) = (b.0.floor() as i64, b.1.floor() as i64);
-    let (w, h) = (area.width as i64, area.height as i64);
-    let mut out = Vec::new();
-    // Skip segments entirely outside, and guard against huge loops.
-    if (x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 >= w && x1 >= w) || (y0 >= h && y1 >= h) {
-        return out;
-    }
-    if (x1 - x0).abs() + (y1 - y0).abs() > 4 * (w + h) {
-        return out;
-    }
-    let dx = (x1 - x0).abs();
-    let dy = -(y1 - y0).abs();
-    let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
-    let mut err = dx + dy;
-    loop {
-        if (0..w).contains(&x0) && (0..h).contains(&y0) {
-            out.push((x0, y0));
-        }
-        if x0 == x1 && y0 == y1 {
-            break;
-        }
-        let e2 = 2 * err;
-        if e2 >= dy {
-            err += dy;
-            x0 += sx;
-        }
-        if e2 <= dx {
-            err += dx;
-            y0 += sy;
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -808,6 +815,7 @@ mod tests {
             cell_px: Some((10, 20)),
             multiplexer: false,
             imageless: None,
+            braille_font: true,
             probe: None,
         };
         MapView::new(
@@ -840,7 +848,7 @@ mod tests {
     #[test]
     fn cell_and_geo_conversions_agree() {
         let area = Rect::new(2, 1, 80, 30);
-        for mode in [RendererChoice::Halfblock, RendererChoice::Kitty] {
+        for mode in [RendererChoice::Halfblock, RendererChoice::Kitty, RendererChoice::Braille, RendererChoice::Ascii] {
             let v = view(mode);
             let p = v.cell_to_geo(area, 30, 12);
             assert_eq!(v.geo_to_cell(area, p), Some((30, 12)), "{mode:?}");
@@ -862,6 +870,91 @@ mod tests {
         assert!(v.take_graphics_output().is_empty());
         // No token: every visible tile is reported as missing.
         assert!(v.loading() > 0);
+    }
+
+    #[test]
+    fn text_maps_draw_routes_and_markers_on_their_own_background() {
+        let area = Rect::new(0, 0, 40, 12);
+        let overlay = |v: &MapView| {
+            // A route across the middle of the map, a favorite at its center.
+            let t = v.transform(area);
+            let route: Arc<[LatLon]> = Arc::from(vec![t.to_geo(2.0, 12.0), t.to_geo(38.0, 12.0)]);
+            Overlay {
+                routes: vec![RouteLine { points: route, selected: true, color: None }],
+                markers: vec![Marker { position: v.viewport().center(), kind: MarkerKind::Favorite }],
+                ..Overlay::default()
+            }
+        };
+        let land = Color::Rgb(24, 27, 33);
+
+        let mut v = view(RendererChoice::Braille);
+        assert_eq!(v.mode(), RenderMode::Braille);
+        let mut buf = Buffer::empty(area);
+        v.render(area, &mut buf, &overlay(&v));
+        // No tiles without a network: land, in the map's own color.
+        assert_eq!((buf[(1, 1)].symbol(), buf[(1, 1)].bg), (" ", land));
+        assert!(v.loading() > 0);
+        // The route: braille dots in the route's color, in bold.
+        let cell = &buf[(10, 6)];
+        assert!(cell.symbol().chars().all(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "{:?}", cell.symbol());
+        assert_eq!(cell.fg, Color::Rgb(TEXT_ROUTE[0], TEXT_ROUTE[1], TEXT_ROUTE[2]));
+        assert!(cell.modifier.contains(Modifier::BOLD));
+        // The favorite's star keeps the map's background.
+        assert_eq!((buf[(20, 6)].symbol(), buf[(20, 6)].bg), ("★", land));
+        assert!(v.take_graphics_output().is_empty());
+
+        // ASCII: the route as asterisks, the favorite as one too.
+        let mut v = view(RendererChoice::Ascii);
+        let mut buf = Buffer::empty(area);
+        v.render(area, &mut buf, &overlay(&v));
+        assert_eq!((buf[(10, 6)].symbol(), buf[(20, 6)].symbol()), ("*", "*"));
+        assert_eq!(buf[(1, 1)].bg, land);
+
+        // Without colors nothing is painted.
+        let mut v = view(RendererChoice::Braille);
+        v.set_render_choice(RendererChoice::Braille, ColorChoice::None);
+        let mut buf = Buffer::empty(area);
+        v.render(area, &mut buf, &overlay(&v));
+        assert_eq!((buf[(1, 1)].bg, buf[(10, 6)].fg), (Color::Reset, Color::Reset));
+    }
+
+    #[test]
+    fn text_maps_draw_the_circle_around_the_position() {
+        let area = Rect::new(0, 0, 40, 12);
+        let ring = textmap::visible_on_dark(LOCATION);
+        let ring = Color::Rgb(ring[0], ring[1], ring[2]);
+        // The cells of the middle row, left of the position, with the circle's color.
+        let on_ring = |buf: &Buffer| -> Vec<(u16, String)> {
+            (0..19).filter(|x| buf[(*x, 6)].fg == ring).map(|x| (x, buf[(x, 6)].symbol().to_owned())).collect()
+        };
+        for (renderer, radius) in [(RendererChoice::Braille, 6.25), (RendererChoice::Ascii, 6.5)] {
+            let mut v = view(renderer);
+            let accuracy_m = radius * v.transform(area).meters_per_px();
+            let position = v.viewport().center();
+            let location = |accuracy_m| Overlay {
+                location: Some(LocationMark { position, accuracy_m: Some(accuracy_m), approximate: false }),
+                ..Overlay::default()
+            };
+            let mut buf = Buffer::empty(area);
+            let overlay = location(accuracy_m);
+            v.render(area, &mut buf, &overlay);
+            // A circle of that many cells around the position's marker.
+            let cells = on_ring(&buf);
+            assert_eq!(cells.len(), 1, "{renderer:?} {cells:?}");
+            let (x, symbol) = &cells[0];
+            assert_eq!(*x, 13, "{renderer:?}");
+            if renderer == RendererChoice::Braille {
+                assert!(symbol.chars().all(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "{symbol:?}");
+                assert_eq!(buf[(20, 6)].symbol(), "●");
+            } else {
+                assert_eq!((symbol.as_str(), buf[(20, 6)].symbol()), (".", "@"));
+            }
+            // Too small to be told from the marker: no circle.
+            let mut buf = Buffer::empty(area);
+            let overlay = location(accuracy_m / 6.0);
+            v.render(area, &mut buf, &overlay);
+            assert!(on_ring(&buf).is_empty());
+        }
     }
 
     #[test]
@@ -907,15 +1000,5 @@ mod tests {
         assert_eq!(v.viewport().zoom(), 15.0);
         let again = v.cell_to_geo(area, 60, 6);
         assert!((anchor.lat - again.lat).abs() < 1e-4 && (anchor.lon - again.lon).abs() < 1e-4);
-    }
-
-    #[test]
-    fn cell_lines_are_continuous_and_clipped() {
-        let area = Rect::new(0, 0, 10, 5);
-        let cells = cell_line((0.5, 0.5), (9.5, 4.5), area);
-        assert_eq!(cells.first(), Some(&(0, 0)));
-        assert_eq!(cells.last(), Some(&(9, 4)));
-        assert!(cells.windows(2).all(|w| (w[1].0 - w[0].0).abs() <= 1 && (w[1].1 - w[0].1).abs() <= 1));
-        assert!(cell_line((-50.0, -50.0), (-40.0, -45.0), area).is_empty());
     }
 }

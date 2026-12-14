@@ -540,6 +540,9 @@ pub struct App {
     pub terminal_output: Vec<u8>,
     /// Mouse capture change requested by the settings view.
     pub mouse_capture_request: Option<bool>,
+    /// The screen is to be cleared and drawn in full: after a change of
+    /// renderer, or on request when something else wrote on it.
+    pub repaint: bool,
     pub quit: bool,
     pub dirty: bool,
     request_counter: u64,
@@ -623,6 +626,7 @@ impl App {
             spinner: 0,
             terminal_output: Vec::new(),
             mouse_capture_request: None,
+            repaint: false,
             quit: false,
             dirty: true,
             request_counter: 0,
@@ -1124,6 +1128,10 @@ impl App {
         self.dirty = true;
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.quit = true;
+            return;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('l') {
+            self.repaint = true;
             return;
         }
         if let Some(editing) = self.editing {
@@ -2529,8 +2537,9 @@ impl App {
 
     /// A style, marked when it is the one drawn now.
     fn style_value(&self, style: &str, graphics: bool) -> String {
+        // Text maps are drawn from vector data, not from a style.
         let active = matches!(self.map.mode(), crate::map::caps::RenderMode::Graphics(_)) == graphics
-            && self.map.mode() != crate::map::caps::RenderMode::Ascii;
+            && !self.map.mode().is_text();
         if active { format!("{style} (in use)") } else { style.to_owned() }
     }
 
@@ -2585,10 +2594,18 @@ impl App {
                 self.map.set_styles(&self.config.map.style, &self.config.map.graphics_style);
             }
             Setting::Renderer => {
-                let all = RendererChoice::ALL;
-                let i = all.iter().position(|r| *r == self.config.map.renderer).unwrap_or(0);
-                self.config.map.renderer = all[cycle(i, forward, all.len())];
+                // Only what this terminal can show: stepping through the
+                // list must not switch on an image protocol it lacks.
+                let caps = self.map.caps();
+                let all: Vec<RendererChoice> = RendererChoice::ALL.into_iter().filter(|r| caps.offers(*r)).collect();
+                let next = match all.iter().position(|r| *r == self.config.map.renderer) {
+                    Some(i) => all[cycle(i, forward, all.len())],
+                    // A choice from the configuration file that is not offered here.
+                    None => RendererChoice::Auto,
+                };
+                self.config.map.renderer = next;
                 self.map.set_render_choice(self.config.map.renderer, self.config.map.color);
+                self.repaint = true;
                 if let Some(note) = self.map.note().map(str::to_owned) {
                     self.warn(note);
                 }
@@ -2598,6 +2615,7 @@ impl App {
                 let i = all.iter().position(|r| *r == self.config.map.color).unwrap_or(0);
                 self.config.map.color = all[cycle(i, forward, all.len())];
                 self.map.set_render_choice(self.config.map.renderer, self.config.map.color);
+                self.repaint = true;
             }
             Setting::Units => {
                 self.config.ui.units = match self.config.ui.units {

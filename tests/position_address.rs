@@ -39,6 +39,7 @@ fn app(dir: &tempfile::TempDir, client: MapboxClient) -> (App, UnboundedReceiver
         cell_px: None,
         multiplexer: false,
         imageless: None,
+        braille_font: false,
         probe: None,
     };
     let config = Config::default();

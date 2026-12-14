@@ -1141,12 +1141,15 @@ fn favorites(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
 
 fn setting_label(setting: Setting) -> (&'static str, &'static str) {
     match setting {
-        Setting::Style => ("Map style", "Mapbox style of maps drawn with characters (half blocks)."),
+        Setting::Style => ("Map style", "Mapbox style of maps drawn with half blocks."),
         Setting::GraphicsStyle => {
             ("Graphics style", "Mapbox style of maps drawn with kitty, iTerm2 or Sixel graphics (full resolution).")
         }
-        Setting::Renderer => ("Renderer", "auto picks terminal graphics when supported, half-blocks otherwise."),
-        Setting::Colors => ("Colors", "Color depth used for half-block and ASCII rendering."),
+        Setting::Renderer => (
+            "Renderer",
+            "auto: images where the terminal shows them, else the braille map. Lists what this terminal can show.",
+        ),
+        Setting::Colors => ("Colors", "Color depth of maps drawn with characters."),
         Setting::Units => ("Units", "Distances and speeds."),
         Setting::TravelMode => ("Travel mode", "Default mode of the route planner."),
         Setting::Alternatives => ("Alternatives", "Ask Mapbox for alternative routes (not for walking)."),
@@ -1213,6 +1216,7 @@ fn help(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         key(",", "settings"),
         key("A", "about, license and attributions"),
         key("? / Q", "this help / quit (also Ctrl+C)"),
+        key("Ctrl+L", "clear and redraw the screen"),
         section(theme, "Map"),
         key("← ↑ → ↓", "pan (Shift: half a screen)"),
         key("+ / -", "zoom in / out (also PgUp / PgDn)"),

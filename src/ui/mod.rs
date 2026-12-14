@@ -15,6 +15,7 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
+use unicode_width::UnicodeWidthStr;
 
 pub const SPINNER: [&str; 4] = ["◐", "◓", "◑", "◒"];
 pub const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
@@ -122,11 +123,17 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
 }
 
 fn draw_map(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
-    let style_name = app.map.tiles().source().style.rsplit('/').next().unwrap_or_default().to_owned();
     let unicode = app.map.caps().unicode;
+    let text_map = app.map.mode().is_text();
+    // Text maps are drawn from map data, not from a style.
+    let source = if text_map {
+        "Mapbox Streets data".to_owned()
+    } else {
+        app.map.tiles().source().style.rsplit('/').next().unwrap_or_default().to_owned()
+    };
     let title = Line::from(vec![
         Span::styled(" Map ", theme.strong()),
-        Span::styled(format!("· {style_name} · {} · N↑ ", app.map.mode().label()), theme.dim()),
+        Span::styled(format!("· {source} · {} · N↑ ", app.map.mode().label()), theme.dim()),
     ]);
     let block = Block::bordered()
         .border_type(if unicode { BorderType::Rounded } else { BorderType::Plain })
@@ -134,20 +141,25 @@ fn draw_map(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         .title(title);
     let inner = block.inner(area);
     let mut block = block;
+    // The scale bar on the left of the bottom border, the attribution on
+    // its right; the longer attribution only when both fit.
+    let mut bar_width = 0;
     if let Some((cells, label)) = app.map.scale_bar(inner, app.units(), 16) {
         let bar = if unicode {
             format!("├{}┤ {label}", "─".repeat(cells.saturating_sub(2) as usize))
         } else {
             format!("|{}| {label}", "-".repeat(cells.saturating_sub(2) as usize))
         };
+        bar_width = bar.width() + 3;
         block = block.title_bottom(Line::from(Span::styled(format!(" {bar} "), theme.text())).left_aligned());
     }
     let mut attribution = String::from(" © Mapbox © OpenStreetMap");
-    if app.map.tiles().source().is_satellite() {
+    if !text_map && app.map.tiles().source().is_satellite() {
         attribution.push_str(" © Maxar");
     }
-    if inner.width > 70 {
-        attribution.push_str(" · Improve this map: see About (A)");
+    let more = " · Improve this map: see About (A)";
+    if bar_width + attribution.width() + more.width() + 2 <= inner.width as usize {
+        attribution.push_str(more);
     }
     attribution.push(' ');
     block = block.title_bottom(Line::from(Span::styled(attribution, theme.dim())).right_aligned());

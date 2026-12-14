@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Decoder for Mapbox Vector Tiles (MVT 2.1, protocol buffers), keeping only
-//! the layers the ASCII map draws.
+//! the layers text maps draw.
 
 use std::collections::HashMap;
 

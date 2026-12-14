@@ -4,6 +4,56 @@ All notable changes to AtlasTerm are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Braille map (`--renderer braille`): a map drawn from Mapbox Streets vector
+  tiles with 2×4 dots per character. Roads, railways, paths, waterways and
+  borders are lines colored by class (dashed paths, railways, ferries and
+  tunnels, wide motorways), water, woods, parks and buildings are
+  background colors with block characters along their edges, and names are
+  written as text: places, waters, peaks, airports, stations and stops,
+  points of interest in the color of their kind, road numbers as shields
+  in their sign's colors, street names along the streets.
+- Country and regional borders, road shields, airports, tram, metro and bus
+  stops, and names of rivers on text maps.
+- `Ctrl+L` clears and redraws the screen.
+
+### Changed
+
+- `auto` draws the braille map where the terminal shows no images
+  (Terminal.app, Termux, tmux, most SSH sessions), instead of raster tiles
+  as half blocks. Half blocks remain available (`--renderer halfblock`, or
+  Settings), and are still what the Linux console and the old Windows
+  console get, whose fonts have no braille characters.
+- Whether the terminal shows Unicode is asked of the terminal itself (where
+  a test character leaves the cursor) instead of being guessed from the
+  locale variables alone: containers and remote sessions without a UTF-8
+  locale get the braille map and the usual symbols instead of ASCII, and a
+  terminal that does not decode UTF-8 gets ASCII whatever its locale says.
+  Inside tmux and screen the locale still decides.
+- The ASCII map is only used where braille cannot be shown, or by choice
+  (`--renderer ascii`). It is drawn by the same renderer: in color
+  (background colors for areas, roads colored by class), with street names
+  that join the pieces of a street and follow it where it slopes, and with
+  more kinds of labels.
+- Routes, public transport lines and tracks are drawn as lines of the text
+  map itself, in their color, instead of symbols over it, and the circle
+  of the position's accuracy is drawn there too (dotted).
+- Text maps show each class of road from a zoom level suited to it:
+  motorways from afar, trunk and primary roads from region scale, streets
+  at city scale.
+
+### Fixed
+
+- Stepping through Settings › Renderer could switch on an image protocol the
+  terminal lacks; in Termux 0.118 that printed the image's data all over
+  the screen. The list now holds only the renderers known to work in the
+  terminal, iTerm2 images are refused in Termux versions without image
+  support, and the screen is drawn in full after a change of renderer.
+- The scale bar's label is no longer cut by the attribution on narrow maps.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
@@ -107,6 +157,7 @@ First release, by Cycl0o0.
   and a release workflow producing archives, Debian and RPM packages, a
   universal macOS binary, Windows executables and checksums.
 
+[Unreleased]: https://github.com/Cycl0o0/atlasterm/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.2.0

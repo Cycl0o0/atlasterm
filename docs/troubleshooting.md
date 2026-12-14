@@ -51,42 +51,77 @@ exist or is not shared with your account.
 
 ## Rendering
 
-**Escape-sequence garbage instead of the map** — the terminal does not
-support the graphics protocol in use. AtlasTerm asks the terminal first and
-refuses Sixel or kitty graphics when it does not announce them (and every
-image protocol in Terminal.app and the Linux console), so this happens when a
-terminal, or a multiplexer in between, claims support it does not have. Run
-with `--renderer halfblock`, or set `renderer = "halfblock"` in Settings.
-Inside tmux or screen, `auto` already avoids graphics.
+**Escape-sequence garbage or stray letters instead of the map** — the
+terminal does not support the graphics protocol in use. AtlasTerm asks the
+terminal first and refuses Sixel or kitty graphics when it does not announce
+them (and every image protocol in Terminal.app, the Linux console and
+Termux 0.118), and the Settings view only lists the renderers known to work,
+so this happens when a terminal, or a multiplexer in between, claims support
+it does not have, or when `--renderer iterm2` (or the configuration file)
+asks for iTerm2 images in a terminal without them, which cannot be checked.
+Run with `--renderer braille` (or `halfblock`), or choose that renderer in
+Settings. Inside tmux or screen, `auto` already avoids graphics.
 
-**`… cannot display images; using half-blocks instead`** or **`this terminal
+**Something else wrote on the screen** (a message from another program, a
+notification of the terminal) — press `Ctrl+L`: the screen is cleared and
+drawn again.
+
+**A renderer is missing from the Settings view** — only those this terminal
+is known to show are listed there. Any protocol the terminal does not rule
+out can be set with `--renderer` or `renderer = "…"` in the configuration
+file.
+
+**`… cannot display images; using braille instead`** or **`this terminal
 does not report Sixel support`** — the renderer you chose cannot work in this
-terminal (Terminal.app has no image protocol at all), so half blocks are
-used. Terminals with Sixel include foot, mlterm, xterm started with
+terminal (Terminal.app has no image protocol at all), so the map `auto`
+would choose there is drawn: the braille map, or half blocks or ASCII where
+the font has no braille. Terminals with Sixel include foot, mlterm, xterm started with
 `-ti vt340` and Windows Terminal 1.22+; with kitty graphics, kitty and
 Ghostty; with iTerm2 images, iTerm2 and WezTerm.
 
 **The map image covers the wrong place or stays after quitting** — happens
 with some terminals' partial support of a protocol; prefer the protocol the
 terminal documents (kitty for kitty and Ghostty, iterm2 for iTerm2 and
-WezTerm), or half blocks.
+WezTerm), or the braille map.
 
 **Wrong or washed-out colors** — set the color depth explicitly:
 `--color 256` (or `16`, `truecolor`). Over SSH, `COLORTERM` is often not
 forwarded, so 24-bit color is not detected.
 
-**Boxes or question marks instead of `▀`** — the locale is not UTF-8 or the
-font lacks block characters: set `LANG=en_US.UTF-8` (or another UTF-8
-locale), change the font, or use `--renderer ascii`.
+**Boxes or question marks instead of the map** — the font lacks braille
+or block characters: change the font, or use `--renderer ascii`, which
+needs neither.
+
+**The ASCII map is shown although the terminal has Unicode** — AtlasTerm
+asks the terminal whether it decodes UTF-8, except inside tmux or screen,
+where the locale variables decide: set `LANG` (or `LC_ALL`) to a UTF-8
+locale there, such as `C.UTF-8`, and start tmux with `-u` if it shows `_`
+in place of characters. Elsewhere, check that the renderer is not set to
+`ascii` in Settings.
+
+**The lines of the braille map are faint, or do not join** — some fonts
+draw braille dots very small or with gaps between cells. Another font or a
+larger size helps (fonts with braille made for drawing: Cascadia Code,
+JetBrains Mono, Iosevka, DejaVu Sans Mono…); otherwise use `--renderer
+ascii`, whose symbols are as heavy as text, or `--renderer halfblock`.
+
+**The braille map has no colors, only dots and `~`** — the terminal is
+taken to have no colors (`NO_COLOR`, `TERM=dumb`, or `--color none`). Set
+the color depth: `--color 256`, or in Settings.
 
 **Labels are huge** — in half-block mode the map is drawn at tile
 resolution and one map pixel is half a cell. Zoom out for more area, use a
-terminal with graphics support for a full-resolution map, or the ASCII
-renderer, which writes names as text.
+terminal with graphics support for a full-resolution map, or the braille or
+ASCII map, which write names as text.
 
-**The ASCII map shows few streets** — smaller roads appear as you zoom in
-(streets from zoom 16, paths from 17), as on any map; at city zoom a
+**The braille or ASCII map shows few streets** — smaller roads appear as
+you zoom in (on the braille map: secondary roads from zoom 12, streets from
+15, paths from 16; one level later in ASCII), as on any map; at city zoom a
 character covers a whole block.
+
+**A name is missing on the braille or ASCII map** — names never overlap:
+where they would, the more important one is kept. Zoom in, or select the
+point (`P`, then `Enter`) to read what is there.
 
 **`Terminal too small`** — AtlasTerm needs at least 40×12 characters.
 

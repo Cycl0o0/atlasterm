@@ -25,6 +25,12 @@ fn app(dir: &tempfile::TempDir) -> App {
 /// `positioned`: the map was placed at startup (otherwise the first position
 /// fix places it).
 fn app_with(dir: &tempfile::TempDir, positioned: bool) -> App {
+    app_in(dir, positioned, false)
+}
+
+/// `braille`: the terminal's font has braille characters (then the map is
+/// drawn with them rather than with half blocks).
+fn app_in(dir: &tempfile::TempDir, positioned: bool, braille: bool) -> App {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let notify: Notify<TileImage> = Arc::new(|_| {});
     let tiles = TileManager::new(None, None, TileSource { style: "mapbox/streets-v12".into(), hidpi: false }, notify);
@@ -37,6 +43,7 @@ fn app_with(dir: &tempfile::TempDir, positioned: bool) -> App {
         cell_px: None,
         multiplexer: false,
         imageless: None,
+        braille_font: braille,
         probe: None,
     };
     let config = Config::default();
@@ -247,4 +254,48 @@ async fn a_moved_map_stays_where_the_user_put_it() {
     let view = (app.map.viewport().center(), app.map.viewport().zoom());
     app.on_event(fix(PRECISE, PositionSource::System, 100.0));
     assert_eq!((app.map.viewport().center(), app.map.viewport().zoom()), view);
+}
+
+#[tokio::test]
+async fn terminals_without_images_show_the_braille_map() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(&dir, true, true);
+    let screen = render(&mut app, 120, 40);
+    assert!(screen.contains("Mapbox Streets data · braille"), "{screen}");
+    assert!(!screen.contains('▀'));
+    // Half blocks stay a choice in the settings.
+    key(&mut app, KeyCode::Char(','));
+    let row = atlasterm::app::Setting::ALL.iter().position(|s| *s == atlasterm::app::Setting::Renderer).unwrap();
+    for _ in 0..row {
+        key(&mut app, KeyCode::Down);
+    }
+    // The list holds what this terminal can show: no image protocol is
+    // switched on, even in passing, where none is known to work.
+    use atlasterm::map::caps::{RenderMode, RendererChoice};
+    assert!(!app.repaint);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.config.map.renderer, RendererChoice::Halfblock);
+    assert_eq!(app.map.mode(), RenderMode::Halfblock);
+    // The screen is drawn in full after a change of renderer.
+    assert!(std::mem::take(&mut app.repaint));
+    let screen = render(&mut app, 120, 40);
+    assert!(screen.contains("half-blocks · N↑") && screen.contains('▀'), "{screen}");
+    let mut seen = vec![app.config.map.renderer];
+    for _ in 0..3 {
+        key(&mut app, KeyCode::Right);
+        seen.push(app.config.map.renderer);
+        assert!(!matches!(app.map.mode(), RenderMode::Graphics(_)));
+    }
+    assert_eq!(seen, [RendererChoice::Halfblock, RendererChoice::Braille, RendererChoice::Ascii, RendererChoice::Auto]);
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.config.map.renderer, RendererChoice::Ascii);
+    // A protocol set in the configuration file that is not offered here
+    // gives way to `auto` on the first change.
+    app.config.map.renderer = RendererChoice::Iterm2;
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.config.map.renderer, RendererChoice::Auto);
+    // Ctrl+L asks for the screen to be drawn again.
+    app.repaint = false;
+    app.on_terminal_event(Event::Key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)));
+    assert!(app.repaint && app.dirty);
 }
