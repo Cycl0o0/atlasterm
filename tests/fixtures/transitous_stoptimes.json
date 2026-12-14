@@ -1,0 +1,64 @@
+{
+ "stopTimes": [
+  {
+   "mode": "TRAM",
+   "realTime": true,
+   "headsign": "Les Pyrénées",
+   "routeShortName": "C",
+   "displayName": "C",
+   "routeColor": "d35098",
+   "cancelled": false,
+   "tripCancelled": false,
+   "place": {
+    "name": "Place de la Bourse",
+    "lat": 44.841519999999996,
+    "lon": -0.5696770000000001,
+    "arrival": "2026-12-14T06:29:00Z",
+    "departure": "2026-12-14T06:29:00Z",
+    "scheduledArrival": "2026-12-14T06:27:00Z",
+    "scheduledDeparture": "2026-12-14T06:27:00Z",
+    "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3775"
+   }
+  },
+  {
+   "mode": "TRAM",
+   "realTime": false,
+   "headsign": "Floirac Dravemont",
+   "routeShortName": "E",
+   "displayName": "E",
+   "routeColor": "967651",
+   "cancelled": true,
+   "tripCancelled": true,
+   "place": {
+    "name": "Place de la Bourse",
+    "lat": 44.841519999999996,
+    "lon": -0.5696770000000001,
+    "arrival": "2026-12-14T06:31:00Z",
+    "departure": "2026-12-14T06:31:00Z",
+    "scheduledArrival": "2026-12-14T06:31:00Z",
+    "scheduledDeparture": "2026-12-14T06:31:00Z",
+    "stopId": "fr-arrets-horaires-et-parcours-theoriques-des-reseaux-nva-mobilite-agreges-1_MOBIITI:Quay:71172"
+   }
+  },
+  {
+   "mode": "TRAM",
+   "realTime": true,
+   "headsign": "Gare de Blanquefort",
+   "routeShortName": "E",
+   "displayName": "E",
+   "routeColor": "967651",
+   "cancelled": false,
+   "tripCancelled": false,
+   "place": {
+    "name": "Place de la Bourse",
+    "lat": 44.84158299999999,
+    "lon": -0.569656,
+    "arrival": "2026-12-14T06:31:00Z",
+    "departure": "2026-12-14T06:31:00Z",
+    "scheduledArrival": "2026-12-14T06:31:00Z",
+    "scheduledDeparture": "2026-12-14T06:31:00Z",
+    "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3774"
+   }
+  }
+ ]
+}

@@ -148,12 +148,20 @@ async fn directions_and_route_planner() {
         waypoints: vec![BORDEAUX, destination],
         alternatives: true,
         language: "en".into(),
+        units: atlasterm::utils::format::Units::Metric,
     };
     let result = directions::directions(&client, &request).await.unwrap();
     assert_eq!(result.routes[0].mode, TravelMode::Walking);
 
     let planner = RoutePlanner::new(vec![Arc::new(MapboxRouter::new(client.clone()))]);
-    let req = |mode| RouteRequest { origin: BORDEAUX, destination, mode, alternatives: true, language: "en".into() };
+    let req = |mode| RouteRequest {
+        origin: BORDEAUX,
+        destination,
+        mode,
+        alternatives: true,
+        language: "en".into(),
+        units: atlasterm::utils::format::Units::Metric,
+    };
     let plan = planner.plan(&req(TravelMode::Walking)).await.unwrap();
     assert!(plan.notices.iter().any(|n| n.contains("alternative")));
     assert!(matches!(planner.plan(&req(TravelMode::Driving)).await, Err(RoutingError::Api(ApiError::NotFound(_)))));
@@ -250,18 +258,35 @@ async fn cli_commands_print_results() {
         .respond_with(ResponseTemplate::new(200).set_body_json(fixture("geocode_reverse.json")))
         .mount(&server)
         .await;
+    let ctx = atlasterm::commands::Context::new(atlasterm::config::Config::default(), Ok(client));
     let mut out = Vec::new();
-    let n = atlasterm::cli::geocode(&client, "Eiffel Tower", 5, "en", None, &mut out).await.unwrap();
+    let outcome = atlasterm::commands::geocode(&ctx, "Eiffel Tower", None, 5, false, &mut out).await.unwrap();
     let text = String::from_utf8(out).unwrap();
-    assert_eq!(n, 2);
+    assert_eq!(outcome, atlasterm::commands::Outcome::Found);
     assert!(text.starts_with("1. Eiffel Tower — point of interest"));
     assert!(text.contains("5 Avenue Anatole France, 75007 Paris, France"));
     assert!(text.contains("© Mapbox"));
+    // The same as JSON.
+    let mut out = Vec::new();
+    atlasterm::commands::geocode(&ctx, "Eiffel Tower", None, 5, true, &mut out).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(json["places"][0]["name"], "Eiffel Tower");
+    assert_eq!(json["places"][0]["kind"], "poi");
+    assert!(json["places"][0]["lat"].as_f64().is_some());
+    assert_eq!(json["attribution"], "© Mapbox © OpenStreetMap");
 
     let mut out = Vec::new();
-    assert!(atlasterm::cli::reverse_geocode(&client, BORDEAUX, "en", &mut out).await.unwrap());
+    let outcome = atlasterm::commands::reverse(&ctx, BORDEAUX, false, &mut out).await.unwrap();
+    assert_eq!(outcome, atlasterm::commands::Outcome::Found);
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("City          Bordeaux"));
     assert!(text.contains("Country       France (FR)"));
     assert!(text.contains("District      not available"));
+    let mut out = Vec::new();
+    atlasterm::commands::reverse(&ctx, BORDEAUX, true, &mut out).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(
+        (json["found"].as_bool(), json["city"].as_str(), json["country_code"].as_str()),
+        (Some(true), Some("Bordeaux"), Some("FR"))
+    );
 }

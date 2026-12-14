@@ -153,6 +153,7 @@ fn draw_map(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
     block = block.title_bottom(Line::from(Span::styled(attribution, theme.dim())).right_aligned());
     frame.render_widget(block, area);
     app.hits.map = inner;
+    app.apply_pending_fit();
     let overlay = app.overlay();
     app.map.render(inner, frame.buffer_mut(), &overlay);
 }
@@ -192,15 +193,19 @@ fn hints(app: &App) -> String {
         return "Map · ←↑↓→ pan (Shift: faster) · +/- zoom · click select · drag pan · wheel zoom · Tab panel".into();
     }
     match app.view {
-        View::Info => "c copy coords · y copy address · o origin · d destination · * favorite · x remove".into(),
+        View::Info => {
+            "c coords · y address · k link · o origin · d destination · * favorite · t departures · x remove".into()
+        }
         View::Search => "↑↓ results · Enter show · / edit · o origin · d destination · * favorite · c copy".into(),
         View::Places => "↑↓ rows · ←→ change · Enter edit/search/details · o d * c on a result".into(),
         View::Route => {
-            "↑↓ rows · ←→ choose · Enter edit/calculate · t mode · w swap · [ ] alternatives · x clear".into()
+            "↑↓ rows · ←→ choose · Enter edit/calculate · n navigate · t mode · w swap · [ ] alternatives · x clear"
+                .into()
         }
-        View::Location => "e manual position · u restart providers · c copy · y copy address · x clear manual".into(),
+        View::Location => "e manual position · u restart · c copy · y address · k link · x clear manual".into(),
         View::Favorites => "↑↓ select · Enter go · o origin · d destination · n rename · x delete · c copy".into(),
         View::Settings => "↑↓ select · ←→/Enter change (saved automatically)".into(),
+        View::Navigation => "n stop navigation · v voice on/off".into(),
         View::Help | View::About => "↑↓ scroll · Esc back to the map".into(),
     }
 }

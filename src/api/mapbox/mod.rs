@@ -51,6 +51,12 @@ impl ApiError {
 /// Builds the shared HTTP client (rustls with the `ring` provider, the
 /// operating system's trust store, gzip, HTTP/2).
 pub fn http_client(timeout: Duration) -> Result<reqwest::Client, ApiError> {
+    http_client_builder(timeout)?.build().map_err(|e| ApiError::Network(describe_reqwest_error(e)))
+}
+
+/// The settings of [`http_client`], for clients that need more (such as not
+/// following redirects).
+pub fn http_client_builder(timeout: Duration) -> Result<reqwest::ClientBuilder, ApiError> {
     // `ring` is used rather than rustls' default `aws-lc-rs` backend because
     // aws-lc carries OpenSSL-licensed code, which is not compatible with the
     // AGPL. rustls flags this provider as deprecated only because ring has no
@@ -69,7 +75,18 @@ pub fn http_client(timeout: Duration) -> Result<reqwest::Client, ApiError> {
         tracing::debug!(target: "atlasterm::http", certificates = certs.len(), from = %from.display(), "trust store");
         builder.tls_certs_only(certs)
     };
-    builder.build().map_err(|e| ApiError::Network(describe_reqwest_error(e)))
+    Ok(builder)
+}
+
+/// Services are only reached over HTTPS; plain HTTP is accepted for loopback
+/// addresses, which the tests use.
+pub fn check_base_url(base: &str) -> Result<(), ApiError> {
+    let loopback = ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"];
+    if base.starts_with("https://") || loopback.iter().any(|p| base.starts_with(p)) {
+        Ok(())
+    } else {
+        Err(ApiError::InvalidRequest(format!("refusing non-HTTPS endpoint {base}")))
+    }
 }
 
 /// Maps a transport error to an [`ApiError`] without ever exposing the URL.
@@ -173,10 +190,7 @@ impl MapboxClient {
     /// addresses, which the test suite uses for its mock server.
     pub fn with_base_url(token: AccessToken, timeout: Duration, base: &str) -> Result<Self, ApiError> {
         let base = base.trim_end_matches('/');
-        let loopback = ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"];
-        if !base.starts_with("https://") && !loopback.iter().any(|p| base.starts_with(p)) {
-            return Err(ApiError::InvalidRequest(format!("refusing non-HTTPS endpoint {base}")));
-        }
+        check_base_url(base)?;
         Ok(Self { http: http_client(timeout)?, token, base: Arc::from(base) })
     }
 

@@ -58,6 +58,8 @@ pub struct Config {
     pub cache: CacheConfig,
     pub geolocation: GeolocationConfig,
     pub routing: RoutingConfig,
+    pub transit: TransitConfig,
+    pub navigation: NavigationConfig,
     pub network: NetworkConfig,
     pub ui: UiConfig,
     pub logging: LoggingConfig,
@@ -178,6 +180,52 @@ impl Default for RoutingConfig {
     }
 }
 
+/// Public transport through Transitous.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TransitConfig {
+    /// Use Transitous for public transport routes and departures.
+    pub enabled: bool,
+    /// MOTIS 2 API endpoint.
+    pub endpoint: String,
+}
+
+impl TransitConfig {
+    /// The Transitous client, when public transport is enabled.
+    pub fn client(&self, timeout: std::time::Duration) -> Option<crate::api::transitous::TransitClient> {
+        if !self.enabled {
+            return None;
+        }
+        crate::api::transitous::TransitClient::new(timeout, &self.endpoint)
+            .inspect_err(|e| tracing::warn!(error = %e, "Transitous client unavailable"))
+            .ok()
+    }
+}
+
+impl Default for TransitConfig {
+    fn default() -> Self {
+        Self { enabled: true, endpoint: crate::api::transitous::TRANSITOUS_BASE_URL.to_owned() }
+    }
+}
+
+/// Turn-by-turn guidance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NavigationConfig {
+    /// Speak instructions (termux-tts-speak, say, spd-say or espeak, or
+    /// Windows speech).
+    pub voice: bool,
+    /// Show the next instruction as a system notification (Termux:API,
+    /// notify-send or macOS notifications).
+    pub notifications: bool,
+}
+
+impl Default for NavigationConfig {
+    fn default() -> Self {
+        Self { voice: false, notifications: true }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetworkConfig {
@@ -197,11 +245,13 @@ pub struct UiConfig {
     pub units: Units,
     /// Capture the mouse (click to select, drag to pan, wheel to zoom).
     pub mouse: bool,
+    /// Kind of link copied with `k`: openstreetmap, google, apple or geo.
+    pub share_link: crate::links::LinkFormat,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
-        Self { units: Units::Metric, mouse: true }
+        Self { units: Units::Metric, mouse: true, share_link: crate::links::LinkFormat::Openstreetmap }
     }
 }
 
@@ -307,6 +357,9 @@ impl Config {
         }
         if self.mapbox.language.trim().is_empty() {
             return invalid("mapbox.language must not be empty".into());
+        }
+        if crate::api::mapbox::check_base_url(self.transit.endpoint.trim_end_matches('/')).is_err() {
+            return invalid("transit.endpoint must be an https:// URL".into());
         }
         Ok(())
     }

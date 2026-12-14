@@ -37,6 +37,15 @@ exercised.
 | Termux:API messages, streamed JSON, request loop with a fake `termux-location`, refusals | `src/geolocation/termux.rs` |
 | Android trust store: system stores, Termux bundle, `SSL_CERT_FILE` | `src/api/mapbox/roots.rs` |
 | A precise fix replaces the view chosen for an IP position (unless the map was moved) | `tests/ui.rs` |
+| Map links: geo:, Google (place coordinates, search, directions), Apple, OpenStreetMap; making links; short links by their redirect | `src/links.rs`, `tests/links.rs` |
+| GPX and GeoJSON reading and writing, entities refused | `src/exchange.rs` |
+| Command line: commands, map options refused with a command, commands without a token, favorites round trip, skill install | `src/cli.rs`, `tests/cli.rs` |
+| Commands' text and JSON output (geocoding) | `tests/api_mock.rs` |
+| Transitous: itineraries, departures, request spacing, errors; transit routes and departures as commands and MCP tool | `src/api/transitous/mod.rs`, `tests/transit.rs` |
+| MCP: handshake, discovery, per-request versions, tool list with and without location, tool calls and errors | `src/mcp.rs` |
+| Navigation: progress, spoken instructions at the right distances, leaving the route, arrival, routes crossing themselves | `src/navigation.rs` |
+| Navigation in the application: start from the planner, instructions, arrival, public transport not rerouted | `tests/navigation.rs` |
+| The agent skill follows the Agent Skills format | `src/commands.rs` |
 | Address of the current position: precise fixes only, rate limit, display | `tests/position_address.rs` |
 | NMEA parsing and checksums, fix assembly | `src/geolocation/nmea.rs` |
 | NMEA receiver on a real pseudo-terminal serial port (Linux) | `tests/geolocation.rs` |
@@ -99,6 +108,11 @@ Things the automated tests cannot see:
 - **Android.** In Termux on a phone: `atlasterm --geocode "Eiffel Tower"`,
   the map, and the position from Termux:API (with the app missing, the
   permission refused, and indoors).
+- **Navigation outdoors.** Walk or drive a planned route with a GNSS
+  position (phone in Termux, gpsd): instructions before each turn, voice
+  (`v`), notifications, a new route after leaving it, arrival.
+- **MCP clients.** `claude mcp add atlasterm -- atlasterm mcp`, then ask for
+  places, routes and departures.
 - **Terminals without image support.** In Terminal.app, `--renderer sixel`
   must give half blocks with a message and no escape sequences printed on
   the screen, also when Sixel is chosen in the settings.

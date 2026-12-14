@@ -7,7 +7,8 @@
 use anyhow::Context;
 use atlasterm::api::mapbox::{AccessToken, MapboxClient, TokenKind};
 use atlasterm::app::{App, AppEvent, AppParts, Setting};
-use atlasterm::cli::{self, Cli};
+use atlasterm::cli::{Cli, Command};
+use atlasterm::commands::{self, Outcome};
 use atlasterm::config::{Config, LoggingConfig, paths, validate_style};
 use atlasterm::map::MapView;
 use atlasterm::map::cache::DiskCache;
@@ -18,7 +19,6 @@ use atlasterm::map::tiles::{Notify, TileManager, TileSource, VectorSource};
 use atlasterm::map::viewport::Viewport;
 use atlasterm::storage::FavoritesStore;
 use atlasterm::utils::LatLon;
-use clap::Parser;
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -43,7 +43,7 @@ fn main() -> ExitCode {
             };
         }
     }
-    let cli = Cli::parse();
+    let cli = Cli::parse_checked();
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
@@ -83,7 +83,7 @@ fn init_logging(config: &LoggingConfig) -> Option<PathBuf> {
     Some(path)
 }
 
-fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
     let (file_config, config_path) = Config::load(cli.config.as_deref())?;
     let mut config = file_config.clone();
     let mut overridden = Vec::new();
@@ -107,30 +107,47 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let log_path = init_logging(&config.logging);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "AtlasTerm starting");
 
-    let token_path = config.resolve_token_file(cli.token_file.as_deref(), &config_path)?;
-    let token = AccessToken::from_file(&token_path)?;
-    if token.kind() == TokenKind::Secret {
-        tracing::warn!("a secret token is configured; a public token is recommended");
-    }
-    tracing::info!(token = %token, file = %token_path.display(), "token loaded");
-
     let runtime =
         tokio::runtime::Builder::new_multi_thread().enable_all().build().context("cannot start the async runtime")?;
     let timeout = Duration::from_secs(config.network.timeout_secs);
-    let client = runtime.block_on(async { MapboxClient::new(token, timeout) })?;
-    let language = config.mapbox.language.clone();
+    // The map needs Mapbox; commands work without it where they can.
+    let client: Result<MapboxClient, String> = config
+        .resolve_token_file(cli.token_file.as_deref(), &config_path)
+        .map_err(|e| e.to_string())
+        .and_then(|path| {
+            let token = AccessToken::from_file(&path).map_err(|e| e.to_string())?;
+            if token.kind() == TokenKind::Secret {
+                tracing::warn!("a secret token is configured; a public token is recommended");
+            }
+            tracing::info!(token = %token, file = %path.display(), "token loaded");
+            runtime.block_on(async { MapboxClient::new(token, timeout) }).map_err(|e| e.to_string())
+        });
 
-    if let Some(query) = &cli.geocode {
+    let command = match (cli.command.take(), &cli.geocode, cli.reverse_geocode) {
+        (Some(command), _, _) => Some(command),
+        (None, Some(query), _) => {
+            Some(Command::Geocode { query: query.clone(), near: cli.location, limit: cli.limit, json: false })
+        }
+        (None, None, Some(point)) => Some(Command::Reverse { point, json: false }),
+        (None, None, None) => None,
+    };
+    if let Some(command) = command {
+        let mut ctx = commands::Context::new(config, client);
+        if let Command::Mcp { allow_location } = command {
+            ctx.allow_here = allow_location;
+        }
         let mut out = std::io::stdout();
-        let found = runtime.block_on(cli::geocode(&client, query, cli.limit, &language, cli.location, &mut out))?;
-        return Ok(if found > 0 { ExitCode::SUCCESS } else { ExitCode::from(1) });
-    }
-    if let Some(point) = cli.reverse_geocode {
-        let mut out = std::io::stdout();
-        let found = runtime.block_on(cli::reverse_geocode(&client, point, &language, &mut out))?;
-        return Ok(if found { ExitCode::SUCCESS } else { ExitCode::from(1) });
+        return Ok(match runtime.block_on(commands::run(command, &ctx, &mut out)) {
+            Ok(Outcome::Found) => ExitCode::SUCCESS,
+            Ok(Outcome::NotFound) => ExitCode::from(1),
+            Err(e) => {
+                eprintln!("atlasterm: {e}");
+                ExitCode::from(2)
+            }
+        });
     }
 
+    let client = client.map_err(anyhow::Error::msg)?;
     let result = runtime.block_on(interactive(cli, config, overridden, config_path, client));
     if let Err(e) = &result
         && let Some(path) = &log_path
@@ -148,6 +165,14 @@ async fn interactive(
     config_path: PathBuf,
     client: MapboxClient,
 ) -> anyhow::Result<()> {
+    // Files to show are read first, so that a bad one is reported before
+    // the interface starts.
+    let tracks = cli
+        .track
+        .iter()
+        .map(|path| atlasterm::exchange::read_file(path))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(anyhow::Error::msg)?;
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
     let caps = TerminalCaps::detect();
 
@@ -208,6 +233,12 @@ async fn interactive(
     });
     if let Some(note) = app.map.note().map(str::to_owned) {
         app.set_status(atlasterm::app::Level::Warning, note);
+    }
+    for content in tracks {
+        app.add_file_content(&content);
+    }
+    if let Some(link) = &cli.link {
+        app.open_link(link);
     }
     if let Some(query) = cli.search {
         app.start_search(&query);

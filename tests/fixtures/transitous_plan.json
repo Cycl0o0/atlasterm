@@ -1,0 +1,152 @@
+{
+ "itineraries": [
+  {
+   "duration": 900,
+   "startTime": "2026-12-14T06:31:00Z",
+   "endTime": "2026-12-14T06:46:00Z",
+   "transfers": 0,
+   "legs": [
+    {
+     "mode": "WALK",
+     "from": {
+      "name": "START",
+      "lat": 44.8256,
+      "lon": -0.556,
+      "departure": "2026-12-14T06:31:00Z",
+      "scheduledDeparture": "2026-12-14T06:31:00Z"
+     },
+     "to": {
+      "name": "Gare Saint-Jean",
+      "lat": 44.82591600000001,
+      "lon": -0.556807,
+      "arrival": "2026-12-14T06:34:00Z",
+      "scheduledArrival": "2026-12-14T06:34:00Z",
+      "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3765"
+     },
+     "duration": 180,
+     "startTime": "2026-12-14T06:31:00Z",
+     "endTime": "2026-12-14T06:34:00Z",
+     "scheduledStartTime": "2026-12-14T06:31:00Z",
+     "scheduledEndTime": "2026-12-14T06:34:00Z",
+     "realTime": false,
+     "distance": 176.0,
+     "legGeometry": {
+      "points": "i_}ntAp~|`@qBi@??e@MoCu@??oBi@??a@K??_AbI??tKvC??pA\\??bAV??w@dH??MfA??p@f@??bDx@??f@V??tBl@??a@rD??K|@??[lC??wF|G??o@hA??c@x@??mCq@??}KyC",
+      "precision": 6,
+      "length": 45
+     }
+    },
+    {
+     "mode": "TRAM",
+     "from": {
+      "name": "Gare Saint-Jean",
+      "lat": 44.82591600000001,
+      "lon": -0.556807,
+      "departure": "2026-12-14T06:34:00Z",
+      "scheduledDeparture": "2026-12-14T06:34:00Z",
+      "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3765"
+     },
+     "to": {
+      "name": "Place de la Bourse",
+      "lat": 44.84158299999999,
+      "lon": -0.569656,
+      "arrival": "2026-12-14T06:43:00Z",
+      "scheduledArrival": "2026-12-14T06:43:00Z",
+      "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3774"
+     },
+     "duration": 540,
+     "startTime": "2026-12-14T06:34:00Z",
+     "endTime": "2026-12-14T06:43:00Z",
+     "scheduledStartTime": "2026-12-14T06:34:00Z",
+     "scheduledEndTime": "2026-12-14T06:43:00Z",
+     "realTime": true,
+     "headsign": "Cantinolle",
+     "routeShortName": "D",
+     "displayName": "D",
+     "routeColor": "9262a3",
+     "agencyName": "TBM (Bordeaux Métropole)",
+     "cancelled": false,
+     "intermediateStops": [
+      {
+       "name": "Tauzia",
+       "lat": 44.829086,
+       "lon": -0.558553,
+       "arrival": "2026-12-14T06:35:00Z",
+       "departure": "2026-12-14T06:35:00Z",
+       "scheduledArrival": "2026-12-14T06:35:00Z",
+       "scheduledDeparture": "2026-12-14T06:35:00Z",
+       "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3766"
+      },
+      {
+       "name": "Sainte Croix",
+       "lat": 44.831869999999995,
+       "lon": -0.559438,
+       "arrival": "2026-12-14T06:37:00Z",
+       "departure": "2026-12-14T06:37:00Z",
+       "scheduledArrival": "2026-12-14T06:37:00Z",
+       "scheduledDeparture": "2026-12-14T06:37:00Z",
+       "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3768"
+      },
+      {
+       "name": "Saint Michel",
+       "lat": 44.834495999999994,
+       "lon": -0.5633790000000001,
+       "arrival": "2026-12-14T06:39:00Z",
+       "departure": "2026-12-14T06:39:00Z",
+       "scheduledArrival": "2026-12-14T06:39:00Z",
+       "scheduledDeparture": "2026-12-14T06:39:00Z",
+       "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3770"
+      },
+      {
+       "name": "Porte de Bourgogne",
+       "lat": 44.837193,
+       "lon": -0.5664,
+       "arrival": "2026-12-14T06:41:00Z",
+       "departure": "2026-12-14T06:41:00Z",
+       "scheduledArrival": "2026-12-14T06:41:00Z",
+       "scheduledDeparture": "2026-12-14T06:41:00Z",
+       "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3772"
+      }
+     ],
+     "legGeometry": {
+      "points": "wr}ntAlo~`@?I??GA{JmCcHmBk[oI{TmFu@M}@IkAM_D?wDRwCZyBd@iCt@cCx@iAj@uAr@aAl@iAj@oAx@s@r@_CrBuAtAaCrCaBbCeDbGiDdGaHzMwGtLcQz\\uFfKuJvQ?BsL`UwRj_@s@pAo@~@s@t@{@dA{@j@gA\\{@Lu@Fu@Cs@KcBc@cBw@cUkMwTmM{ZaQsAu@sAk@aB[mAE{@Fu@Ju@Lg@Pq@^u@p@c@l@w@|@s@`AkIlPuHxOkFtKeMvWkMtWsM`WgNfViMdTkKvQsUn_@{KnPqHrKu@fAuObTcGjIED?@qGlJcM`QcPtSsIpKaKhL}AfBcOpPkm@bp@aU`VmE~E{JpKG@wS|TgIrIqG~G}EtEsFxEsj@na@sP`MyCxBor@rg@kKhHoDxBiGrD}EjCwCxAgDxAiCbAqB`A_IvC{e@~OkA^?F",
+      "precision": 6,
+      "length": 115
+     }
+    },
+    {
+     "mode": "WALK",
+     "from": {
+      "name": "Place de la Bourse",
+      "lat": 44.84158299999999,
+      "lon": -0.569656,
+      "arrival": "2026-12-14T06:43:00Z",
+      "departure": "2026-12-14T06:43:00Z",
+      "scheduledArrival": "2026-12-14T06:43:00Z",
+      "scheduledDeparture": "2026-12-14T06:43:00Z",
+      "stopId": "fr-offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite_3774"
+     },
+     "to": {
+      "name": "END",
+      "lat": 44.8411,
+      "lon": -0.5704,
+      "arrival": "2026-12-14T06:46:00Z",
+      "scheduledArrival": "2026-12-14T06:46:00Z"
+     },
+     "duration": 180,
+     "startTime": "2026-12-14T06:43:00Z",
+     "endTime": "2026-12-14T06:46:00Z",
+     "scheduledStartTime": "2026-12-14T06:43:00Z",
+     "scheduledEndTime": "2026-12-14T06:46:00Z",
+     "realTime": false,
+     "distance": 159.0,
+     "legGeometry": {
+      "points": "gf|otAdqwa@dImC??D`@??PnA??Hh@??fBm@??dNyE\\jCp@]Jh@??Ff@~@[TjA??R~AGBTbBOFbAhHJEV`BDA@HRGbBxM}CpLmFdB",
+      "precision": 6,
+      "length": 33
+     }
+    }
+   ]
+  }
+ ]
+}

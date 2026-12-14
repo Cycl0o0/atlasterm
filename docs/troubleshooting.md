@@ -137,6 +137,30 @@ Location.
 **Position is far off, orange marker** — it is the approximate IP position
 (city level). Use a precise provider or set a manual position (`L`, `e`).
 
+## Navigation, public transport and integrations
+
+**`Navigation needs a precise position`** — navigation starts only with a
+position of ±200 m or better (not IP-based); press `L` to see the providers.
+
+**`Voice unavailable: …`** — no speech program was found: install
+`termux-api` (Android), `speech-dispatcher` (`spd-say`) or `espeak` (Linux).
+macOS has `say`, Windows has its speech service. **`Notifications
+unavailable`** — install `libnotify` (`notify-send`) on Linux, or turn
+notifications off in Settings. Windows has no navigation notifications.
+
+**Public transport: `Transitous found no public transport connection`** —
+Transitous has no timetable for that region or time. **`public transport is
+turned off`** — set `transit.enabled = true`.
+
+**`Cannot open the link: the link did not redirect (HTTP 404)`** — the
+short link is wrong or expired. **`this link has no position or place`** —
+the link is not a map link AtlasTerm understands; see
+[integrations.md](integrations.md#map-links).
+
+**The MCP client says `the current position is not shared`** — start the
+server with `atlasterm mcp --allow-location` if you want the assistant to
+know where you are.
+
 ## Clipboard
 
 Copying uses `pbcopy` (macOS), `wl-copy`, `xclip` or `xsel` (Linux),

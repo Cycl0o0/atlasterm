@@ -38,6 +38,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         View::Settings => settings(frame, inner, app, theme),
         View::Help => help(frame, inner, app, theme),
         View::About => about(frame, inner, app, theme),
+        View::Navigation => navigation(frame, inner, app, theme),
     }
     if let Some(editing) = app.editing {
         let prompt = match editing {
@@ -408,7 +409,12 @@ fn info(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         format!("{}/px at z{z}", format::distance(projection::meters_per_pixel(sel.point.lat, z as f64), units)),
     ));
     lines.push(Line::default());
-    lines.push(note(theme, "c copy coords · y copy address · o origin · d destination · * save favorite · x remove marker · b businesses around"));
+    lines.extend(departure_lines(app, &sel.departures, theme));
+    lines.push(note(
+        theme,
+        "c copy coords · y copy address · k copy link · o origin · d destination · * save favorite · \
+         x remove marker · b businesses around · t transit departures",
+    ));
     paragraph(frame, area, lines, app.scroll);
 }
 
@@ -718,7 +724,12 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         Loadable::Failed(e) => lines.push(Line::from(Span::styled(format!(" {e}"), theme.error()))),
         Loadable::Ready(plan) => {
             if let Some(r) = plan.routes.get(app.route.selected_route) {
-                let eta = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(r.duration_s as i64)).ok();
+                // Timed itineraries say when they arrive themselves.
+                let eta = if r.arrival.is_some() {
+                    None
+                } else {
+                    jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(r.duration_s as i64)).ok()
+                };
                 let alt = if plan.routes.len() > 1 {
                     format!(" · route {} of {} ([ ] to switch)", app.route.selected_route + 1, plan.routes.len())
                 } else {
@@ -752,7 +763,11 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         let rows: Vec<Line<'static>> = route
             .steps
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
+                if let Some(leg) = route.legs.get(i) {
+                    return transit_row(leg, s.maneuver.symbol(ascii), steps.width as usize, units, theme);
+                }
                 let mut instruction = s.instruction.clone();
                 if let Some(t) = s.travel.as_deref().filter(|t| *t != "driving" && *t != "walking" && *t != "cycling") {
                     instruction.push_str(&format!(" [{t}]"));
@@ -774,6 +789,173 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         let selected = app.route.selected_step();
         selectable_list(frame, app, steps, rows, selected, (ListTarget::RouteRows, ROUTE_FORM_ROWS), theme);
     }
+}
+
+/// Guidance: the next maneuver, the one after, what remains.
+fn navigation(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
+    let units = app.units();
+    let ascii = !app.map.caps().unicode;
+    let mut lines = Vec::new();
+    let Some(nav) = app.navigation.as_ref() else {
+        lines.push(note(theme, "Not navigating. Plan a route (R), then press n to start guidance."));
+        paragraph(frame, area, lines, 0);
+        return;
+    };
+    let route = nav.guide.route();
+    let p = &nav.progress;
+    if let Some(next) = route.steps.get(p.step + 1) {
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {} ", next.maneuver.symbol(ascii)), theme.accent()),
+            Span::styled(format!("In {}", format::distance(p.to_next_m, units)), theme.strong()),
+        ]));
+        lines.push(Line::from(Span::styled(format!("   {}", next.instruction), theme.strong())));
+        if let Some(after) = route.steps.get(p.step + 2) {
+            lines.push(note(theme, format!("then {} {}", after.maneuver.symbol(ascii), after.instruction)));
+        }
+    } else {
+        lines.push(Line::from(Span::styled(" Arriving", theme.strong())));
+    }
+    if let Some(leg) = route.legs.get(p.step).filter(|l| !l.is_walk()) {
+        lines.push(note(
+            theme,
+            format!(
+                "On {} towards {}: get off at {}",
+                leg.title(),
+                leg.headsign.as_deref().unwrap_or("?"),
+                leg.to.name
+            ),
+        ));
+    }
+    if p.off_route {
+        let text = if nav.rerouting { " ▲ Off the route: recalculating…" } else { " ▲ Off the route" };
+        lines.push(Line::from(Span::styled(text, theme.warning())));
+    }
+    lines.push(section(theme, "Remaining"));
+    let eta = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(p.remaining_s as i64)).ok();
+    let arrival = match (route.arrival, eta) {
+        (Some(a), _) => format!(" · arrive {}", format::local_time_hm(a)),
+        (None, Some(e)) => format!(" · arrive {}", format::local_time_hm(e)),
+        _ => String::new(),
+    };
+    lines.push(kv(
+        theme,
+        "Distance",
+        format!("{} · {}{arrival}", format::distance(p.remaining_m, units), format::duration(p.remaining_s)),
+    ));
+    if let Some(speed) = app.current_fix().and_then(|f| f.speed_mps) {
+        lines.push(kv(theme, "Speed", format::speed(speed, units)));
+    }
+    lines.push(kv(theme, "Route", format!("{} · {}", route.mode.label(), route.provider)));
+    if let Some(i) = &nav.instruction {
+        lines.push(kv(theme, "Last", i.clone()));
+    }
+    let voice = if nav.voice { "on" } else { "off" };
+    let notes = if app.config.navigation.notifications { "on" } else { "off" };
+    lines.push(kv(theme, "Voice", format!("{voice} · notifications {notes}")));
+    lines.push(Line::default());
+    lines.push(note(theme, "n stop navigation · v voice on/off"));
+    paragraph(frame, area, lines, app.scroll);
+}
+
+/// Public transport departures near the selected point.
+fn departure_lines(
+    app: &App,
+    departures: &Loadable<Vec<crate::api::transitous::Departure>>,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if matches!(departures, Loadable::Idle) {
+        return lines;
+    }
+    lines.push(section(theme, "Departures"));
+    match departures {
+        Loadable::Idle => {}
+        Loadable::Loading => lines.push(loading(app, theme, "Asking Transitous for departures…")),
+        Loadable::Failed(e) => {
+            lines.push(Line::from(Span::styled(format!(" Departures unavailable: {e}"), theme.error())))
+        }
+        Loadable::Ready(list) if list.is_empty() => {
+            lines.push(note(theme, "No public transport departures within 300 m."));
+        }
+        Loadable::Ready(list) => {
+            for d in list {
+                let (status, style) = if d.cancelled {
+                    (" cancelled".to_owned(), theme.error())
+                } else {
+                    match d.delay_min() {
+                        Some(0) => (" on time".to_owned(), theme.dim()),
+                        Some(m) if m > 0 => (format!(" +{m} min"), theme.warning()),
+                        Some(m) => (format!(" {m} min"), theme.dim()),
+                        None => (String::new(), theme.dim()),
+                    }
+                };
+                let towards = d.headsign.as_ref().map(|h| format!(" → {h}")).unwrap_or_default();
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {} ", format::local_time_hm(d.time)), theme.text()),
+                    Span::styled(format!("{}{towards}", d.title()), theme.strong()),
+                    Span::styled(format!(" · {}", d.stop), theme.dim()),
+                    Span::styled(status, style),
+                ]));
+            }
+            lines.push(note(theme, crate::api::transitous::ATTRIBUTION));
+        }
+    }
+    lines
+}
+
+/// One leg of a public transport route: time, line badge in the line's
+/// color, direction, stops and real-time status, in `width` columns.
+fn transit_row(
+    leg: &crate::routing::TransitLeg,
+    symbol: &str,
+    width: usize,
+    units: Units,
+    theme: &Theme,
+) -> Line<'static> {
+    let time = format::local_time_hm(leg.departure);
+    if leg.is_walk() {
+        let distance = leg.distance_m.map(|d| format!("  {}", format::distance(d, units))).unwrap_or_default();
+        let room = width.saturating_sub(4 + time.width() + 1 + distance.width() + 2).max(8);
+        return Line::from(vec![
+            Span::styled(format!(" {symbol} "), theme.accent()),
+            Span::styled(format!("{time} "), theme.dim()),
+            Span::styled(format::truncate(&format!("Walk to {}", leg.to.name), room), theme.text()),
+            Span::styled(distance, theme.dim()),
+        ]);
+    }
+    let badge = match leg.color {
+        Some([r, g, b]) => {
+            // Dark text on light lines, light text on dark ones.
+            let light = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b) > 150.0;
+            ratatui::style::Style::default().bg(ratatui::style::Color::Rgb(r, g, b)).fg(if light {
+                ratatui::style::Color::Black
+            } else {
+                ratatui::style::Color::White
+            })
+        }
+        None => theme.strong(),
+    };
+    let towards = leg.headsign.as_ref().map(|h| format!(" → {h}")).unwrap_or_default();
+    let detail = format!("{towards} · {} → {} · {} stops", leg.from.name, leg.to.name, leg.intermediate_stops + 1);
+    let (status, style) = if leg.cancelled {
+        (" cancelled".to_owned(), theme.error())
+    } else {
+        match leg.delay_min() {
+            Some(0) => (" on time".to_owned(), theme.dim()),
+            Some(d) if d > 0 => (format!(" +{d} min"), theme.warning()),
+            Some(d) => (format!(" {d} min"), theme.dim()),
+            None => (String::new(), theme.dim()),
+        }
+    };
+    let badge_text = format!(" {} ", leg.title());
+    let room = width.saturating_sub(4 + time.width() + 1 + badge_text.width() + status.width() + 2).max(8);
+    Line::from(vec![
+        Span::styled(format!(" {symbol} "), theme.accent()),
+        Span::styled(format!("{time} "), theme.text()),
+        Span::styled(badge_text, badge),
+        Span::styled(format::truncate(&detail, room), theme.text()),
+        Span::styled(status, style),
+    ])
 }
 
 /// The address of the current position, when it is looked up.
@@ -884,7 +1066,10 @@ fn location(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         ]));
     }
     lines.push(Line::default());
-    lines.push(note(theme, "e set a manual position · u restart providers · c copy position · y copy address"));
+    lines.push(note(
+        theme,
+        "e set a manual position · u restart providers · c copy position · y copy address · k copy link",
+    ));
     if app.provider == ProviderChoice::Manual {
         lines.push(note(theme, "x clear the manual position"));
     }
@@ -962,12 +1147,15 @@ fn setting_label(setting: Setting) -> (&'static str, &'static str) {
         Setting::Units => ("Units", "Distances and speeds."),
         Setting::TravelMode => ("Travel mode", "Default mode of the route planner."),
         Setting::Alternatives => ("Alternatives", "Ask Mapbox for alternative routes (not for walking)."),
+        Setting::Voice => ("Voice", "Speak navigation instructions (termux-tts-speak, say, spd-say/espeak, Windows)."),
+        Setting::Notifications => ("Notifications", "Show the next navigation instruction as a system notification."),
         Setting::Provider => ("Geolocation", "Position provider; auto tries gpsd, NMEA, system service, IP."),
         Setting::IpFallback => ("IP fallback", "Use the approximate IP position when nothing better works."),
         Setting::LookupAddress => {
             ("My address", "Look up the address of a precise position; sends the position to Mapbox.")
         }
         Setting::Mouse => ("Mouse", "Mouse capture: click, drag and wheel on the map."),
+        Setting::ShareLink => ("Share links", "Kind of link copied with k: openstreetmap, google, apple or geo."),
         Setting::Timeout => ("Timeout", "Network request timeout."),
         Setting::CacheSize => ("Tile cache", "Maximum disk space for cached tiles."),
         Setting::DefaultView => ("Start view", "Enter: use the current map view at startup."),
@@ -1011,7 +1199,7 @@ fn help(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
     };
     let lines = vec![
         section(theme, "Views"),
-        key("S", "search places, addresses and coordinates"),
+        key("S", "search places, addresses, coordinates and map links"),
         key("B", "businesses and points of interest"),
         key("R", "route planner"),
         key("P", "point selection (crosshair)"),
@@ -1029,7 +1217,8 @@ fn help(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         key("Esc", "back to the map"),
         key("Mouse", "click: select · drag: pan · wheel: zoom · right-click: center"),
         section(theme, "Point and results"),
-        key("c / y", "copy coordinates / address"),
+        key("c / y / k", "copy coordinates / address / a map link"),
+        key("t", "public transport departures near the point"),
         key("o / d", "set as route origin / destination"),
         key("*", "save as favorite"),
         key("x", "remove marker / delete"),
@@ -1038,6 +1227,8 @@ fn help(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         key("← →", "quick picks: my position, selected point, favorites"),
         key("t / w", "change travel mode / swap ends"),
         key("[ / ]", "previous / next alternative route"),
+        key("n", "start / stop turn-by-turn navigation"),
+        key("v", "navigation: voice on / off"),
         section(theme, "Text fields"),
         key("Enter / Esc", "confirm / cancel"),
         key("Ctrl+U / W", "clear field / delete word"),

@@ -10,7 +10,15 @@ command.
 ```
 src/
 ├── main.rs            entry point: CLI, logging, token, runtime
-├── cli.rs             clap definitions, --geocode / --reverse-geocode
+├── cli.rs             clap definitions: map options and commands
+├── commands.rs        the commands for scripts (text and JSON)
+├── output.rs          JSON shapes shared by the commands and the MCP server
+├── mcp.rs             MCP server (JSON-RPC over standard input and output)
+├── resolve.rs         "here", LAT,LON, map links and names → a point
+├── locate.rs          one position for commands (runs the providers)
+├── links.rs           reading and making map links (Google, Apple, OSM, geo:)
+├── exchange.rs        GPX and GeoJSON
+├── navigation.rs      turn-by-turn guidance, voice, notifications
 ├── app.rs             application state, input handling, background requests
 ├── tui.rs             terminal setup/restore, event loop
 ├── ui/                drawing (ratatui): layout, panels, text input, theme
@@ -19,8 +27,9 @@ src/
 │   ├── mapbox/        HTTP client, token handling, error mapping, Android trust store
 │   ├── geocoding/     Geocoding v6 (reverse)
 │   ├── search/        Search Box (forward, category, category list)
-│   ├── directions/    Directions v5
-│   └── tilequery/     Tilequery (nearby features, elevation contours)
+│   ├── directions/    Directions v5 (with voice instructions)
+│   ├── tilequery/     Tilequery (nearby features, elevation contours)
+│   └── transitous/    Transitous (MOTIS 2): itineraries, departures
 ├── map/
 │   ├── projection.rs  Web Mercator, tile addressing
 │   ├── viewport.rs    center/zoom, screen ↔ geographic transforms
@@ -35,7 +44,7 @@ src/
 │   ├── caps.rs        terminal capabilities: environment, queries, renderer choice
 │   └── mod.rs         MapView: ties the pipeline together
 ├── geolocation/       providers: gpsd, nmea, geoclue, macos, windows, termux, ip
-├── routing/           RouteProvider trait, Mapbox provider, planner
+├── routing/           RouteProvider trait, Mapbox and Transitous providers, planner
 ├── places/            business search within a radius
 ├── storage/           atomic file writes, favorites
 └── utils/             coordinates, formatting, geodesy, clipboard
@@ -190,10 +199,39 @@ pub trait RouteProvider: Send + Sync {
 that supports the mode; it also discards any route whose mode differs from
 the request, so a provider can never present, say, a driving route as a
 cycling one. `MapboxRouter` covers driving, driving with traffic, walking and
-cycling. Public transport has no provider: the planner returns
-`RoutingError::Unsupported` with the reason. Adding a transit service (for
-example a GTFS-based or MOTIS server) means implementing `RouteProvider` and
-registering it in `App::new`.
+cycling; `TransitousRouter` covers public transport, turning each MOTIS
+itinerary into a route whose steps are its legs (and keeping the legs, with
+times, lines, colors and real-time status). `routing::planner` registers the
+providers available (a Mapbox token, Transitous enabled); without one for a
+mode, the planner returns `RoutingError::Unsupported` with the reason.
+
+## Navigation
+
+`navigation::Guide` follows one route. Each precise position is projected
+onto the route's polyline (preferring matches ahead of the progress made, so
+a route passing the same street twice does not jump back), giving the
+distance along it, the step being travelled and the distance to the next
+maneuver. Mapbox steps carry localized spoken instructions, each to be said
+a given distance before the step's end; the guide says the latest one
+reached (and only once). Public transport legs and steps without spoken
+instructions get instructions made from the steps. Three consecutive
+positions farther than 35 m (50 m by car, more with poor accuracy) from the
+route make it "left"; the application then asks for a new route from the
+position (at most every 20 seconds, never for public transport). Speech and
+notifications are external programs started in the background and stopped
+after 30 seconds (Termux:API commands never end without the Termux:API app).
+
+## Commands and MCP
+
+`commands.rs` implements each command once, printing text or a JSON
+document from the `output.rs` types. The MCP server (`mcp.rs`) calls the same
+functions in JSON mode, so the command line and the MCP tools give the same
+results. Requests are read line by line and answered concurrently (in a
+`FuturesUnordered`, in one task); both the stateless protocol revision
+2026-07-28 (`server/discover`, version in each request's `_meta`) and the
+earlier `initialize` handshake are answered. Places are resolved by
+`resolve.rs`; `here` uses `locate.rs`, and is refused in the MCP server
+unless it was started with `--allow-location`.
 
 ## Geolocation
 

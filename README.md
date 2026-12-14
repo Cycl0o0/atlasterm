@@ -99,9 +99,17 @@ positioning from GPS receivers or the operating system's location service.
 - Origin and destination from your position, the selected point, the map
   center, a favorite, a search result or a typed address. Changing an end
   recalculates the route.
-- Public transport is listed but reported as unavailable: Mapbox has no
-  transit routing and AtlasTerm never substitutes another mode. The routing
-  layer accepts additional providers (see [architecture](docs/architecture.md)).
+- Public transport through [Transitous](https://transitous.org), a free
+  community service with timetables and real-time data from open sources
+  around the world: itineraries with lines (drawn in their own colors),
+  stops, times, real-time delays, cancellations and transfers, and the next
+  departures near any point (`t` in the information view).
+- Turn-by-turn navigation (`n` in the route planner): the next maneuver and
+  its distance, the one after, remaining distance, time and arrival, spoken
+  instructions in your language (Mapbox voice instructions, read by the
+  system's speech: `termux-tts-speak`, `say`, `spd-say`/`espeak`, Windows
+  speech) and a system notification with the next instruction; the route is
+  recalculated when you leave it (not for public transport).
 
 **Geolocation**
 - gpsd, NMEA 0183 serial receivers, GeoClue (Linux), Core Location (macOS),
@@ -110,6 +118,22 @@ positioning from GPS receivers or the operating system's location service.
 - The street address of your position, looked up like a selected point
   while the position is precise (±200 m or better) and again as you move;
   this can be turned off.
+
+**Integration with other tools**
+- Commands for scripts, with JSON output: `geocode`, `reverse`, `locate`,
+  `route`, `places`, `categories`, `departures`, `link`, `favorites`. Places
+  can be given as coordinates, `here`, a map link or a name.
+- Map links: Google Maps (including `maps.app.goo.gl` short links), Apple
+  Maps, OpenStreetMap and `geo:` links open on the map (`atlasterm LINK`, or
+  pasted in the search), and `k` copies a link to the selected point for
+  any of them. On Android, "Share → Termux" from a map app opens AtlasTerm;
+  on Linux desktops it can handle `geo:` links.
+- GPX and GeoJSON: favorites import and export, and tracks and waypoints
+  shown on the map (`--track`).
+- An MCP server (`atlasterm mcp`) offering search, addresses, businesses,
+  routes, public transport and links as tools to MCP clients, and an agent
+  skill (`atlasterm skill install`) describing the commands to coding
+  agents. See [docs/integrations.md](docs/integrations.md).
 
 **Everything else**
 - Favorites, persistent settings (edited in the Settings view), a help
@@ -133,11 +157,11 @@ against `SHA256SUMS`:
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./atlasterm_0.2.0-1_amd64.deb
+sudo apt install ./atlasterm_0.3.0-1_amd64.deb
 # Fedora / openSUSE
-sudo rpm -i atlasterm-0.2.0-1.x86_64.rpm
+sudo rpm -i atlasterm-0.3.0-1.x86_64.rpm
 # Any platform: extract the archive and put the binary on your PATH
-tar -xzf atlasterm-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf atlasterm-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 On macOS, binaries downloaded with a browser are quarantined; run
@@ -159,7 +183,11 @@ mkdir -p ~/.config/atlasterm   # put mapbox.api here
 For your position, install the Termux:API app (from the same source as
 Termux) and `pkg install termux-api`; see
 [docs/geolocation.md](docs/geolocation.md#android-termuxapi). Copying
-uses the terminal's clipboard (OSC 52), which Termux supports.
+uses the terminal's clipboard (OSC 52), which Termux supports. Navigation
+speaks with `termux-tts-speak` and shows its instructions as an Android
+notification (Termux:API). To open places shared from Google Maps or other
+apps ("Share → Termux"), see
+[docs/integrations.md](docs/integrations.md#android-share--termux).
 
 ### From source
 
@@ -279,13 +307,16 @@ Letter keys work in either case.
 | `Tab` | Switch focus between the map and the panel |
 | `Esc` | Leave a text field / detail, focus the map |
 | `Q`, `Ctrl+C` | Quit |
-| `c` / `y` | Copy coordinates / address of the selection or result |
+| `c` / `y` / `k` | Copy coordinates / address / a map link (format in Settings) of the selection or result |
+| `t` | Information view: public transport departures near the selected point |
 | `o` / `d` | Set the selection or result as route origin / destination |
 | `*` | Save as favorite |
 | `x`, `Delete` | Remove the marker, delete a favorite, clear the route |
 | `/` | Edit the search text (search and places views) |
 | `t`, `w`, `[` `]` | Route: next travel mode, swap ends, alternatives |
-| `e`, `u`, `y` | Location view: enter a manual position, restart providers, copy the position's address |
+| `n` | Route: start or stop turn-by-turn navigation |
+| `v` | Navigation: voice on or off |
+| `e`, `u`, `y`, `k` | Location view: enter a manual position, restart providers, copy the position's address, copy a link to it |
 | `n` | Favorites: rename |
 | `Ctrl+U`, `Ctrl+W`, `Ctrl+A`, `Ctrl+E` | Text fields: clear, delete word, start, end |
 
@@ -297,30 +328,61 @@ terminals) to select text.
 ## Command-line reference
 
 ```
-atlasterm [OPTIONS]
+atlasterm [OPTIONS] [LINK]        the interactive map (on LINK, a map link or geo: URI)
+atlasterm <COMMAND> [ARGS]        a command for scripts (add --json for JSON)
 
+Commands:
+  geocode     Find places, addresses, postcodes and points of interest
+  reverse     Print the address at a point
+  locate      Print the current position
+  route       Plan a route between two places
+  places      Find businesses and places around a point
+  categories  List the Mapbox place categories usable with `places --category`
+  departures  Next public transport departures near a stop or point (Transitous)
+  link        Read a map link (or LAT,LON) and print links to it for other map apps
+  favorites   List, export or import favorites
+  mcp         Serve the Model Context Protocol on standard input and output
+  skill       Print or install the agent skill describing these commands
+
+Map options:
   --config <PATH>              Configuration file [default: ~/.config/atlasterm/config.toml]
   --token-file <PATH>          File holding the Mapbox access token
   --location <LAT,LON>         Start centered on this position, e.g. 44.8378,-0.5792
   --zoom <LEVEL>               Start at this zoom level (0-22)
   --search <QUERY>             Open the interactive search with this query
-  --geocode <QUERY>            Print the places matching QUERY and exit
-  --reverse-geocode <LAT,LON>  Print the address at LAT,LON and exit
+  --track <FILE>               Show a GPX or GeoJSON file (tracks and waypoints) on the map; repeatable
+  --geocode <QUERY>            Print the places matching QUERY and exit (see also `atlasterm geocode`)
+  --reverse-geocode <LAT,LON>  Print the address at LAT,LON and exit (see also `atlasterm reverse`)
   --limit <N>                  Number of results printed by --geocode (1-10) [default: 5]
   --renderer <NAME>            Map renderer: auto, kitty, iterm2, sixel, halfblock, ascii
   --color <DEPTH>              Color depth: auto, truecolor, 256, 16, none
   --style <STYLE>              Mapbox style as owner/style_id, e.g. mapbox/dark-v11
   --provider <NAME>            Position provider: auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual, none
-  -h, --help                   Print help
-  -V, --version                Print version
 ```
 
+Examples:
+
+```sh
+atlasterm route "Gare Saint-Jean, Bordeaux" here --mode transit
+atlasterm places boulangerie --near 44.8378,-0.5792 --radius 500 --json
+atlasterm departures "Place de la Bourse, Bordeaux"
+atlasterm link "https://maps.app.goo.gl/…" --format openstreetmap
+atlasterm favorites export --format gpx -o favorites.gpx
+atlasterm "geo:44.8378,-0.5792?z=16"
+```
+
+- Places (`route`, `places --near`, `departures`) are `LAT,LON`, `here`
+  (your position), a map link, or a name searched with Mapbox.
+- Each command prints text, or one JSON document with `--json`; the formats
+  are described in [skills/atlasterm/references/json-output.md](skills/atlasterm/references/json-output.md).
+- Commands that only use public transport, links, favorites or your
+  position work without a Mapbox token.
 - Negative coordinates work as written (`--location -33.8688,151.2093`).
 - `--renderer`, `--color`, `--style` and `--provider` apply to this session
-  only; they are not written to the configuration file.
-- `--geocode` combined with `--location` biases results towards that point.
-- Exit status: `0` success, `1` no result (`--geocode` /
-  `--reverse-geocode`), `2` configuration, token or other error.
+  only; they are not written to the configuration file, and are refused
+  with a command.
+- Exit status: `0` success, `1` nothing found, `2` configuration, token or
+  other error.
 
 ## Map rendering
 
@@ -414,10 +476,19 @@ gpsd_port = 2947
 # nmea_device = "/dev/ttyUSB0"     # COM3 on Windows
 nmea_baud = 9600
 # manual_location = "44.8378,-0.5792"
+lookup_address = true              # address of your precise position (Mapbox)
 
 [routing]
 profile = "driving"                # driving, driving-traffic, walking, cycling, transit
 alternatives = true
+
+[transit]
+enabled = true                     # public transport through Transitous
+endpoint = "https://api.transitous.org"
+
+[navigation]
+voice = false                      # speak instructions
+notifications = true               # next instruction as a system notification
 
 [network]
 timeout_secs = 15
@@ -425,6 +496,7 @@ timeout_secs = 15
 [ui]
 units = "metric"                   # metric, imperial
 mouse = true
+share_link = "openstreetmap"       # link copied with k: openstreetmap, google, apple, geo
 
 [logging]
 level = "info"                     # or per target: "atlasterm=debug,hyper=warn"
@@ -526,6 +598,12 @@ issues:
   blocks or ASCII.
 - **Android:** the pre-built binary is for 64-bit ARM only, and runs in
   Termux (not as an Android app).
+- **Navigation** is drawn north-up (the map does not turn with you), and
+  needs a precise position. Voice needs a speech program (see
+  [Configuration](docs/configuration.md#navigation)); Windows has no
+  navigation notifications.
+- **Public transport** depends on the timetables Transitous has for the
+  region; real-time data exists only where operators publish it.
 - **Business details** (hours, phone, rating…) exist only where Mapbox has
   them, and some fields may require particular Mapbox plans.
 - **Offline use:** Mapbox's terms do not allow keeping tiles longer than its
@@ -550,7 +628,10 @@ cargo test --all-targets
 AtlasTerm has no telemetry. It contacts Mapbox for tiles, searches, routes,
 point information and the address of your precise position (these requests
 contain the coordinates or text they are about; the address lookup can be
-turned off), and BeaconDB only when IP positioning is used. Favorites and
+turned off), Transitous only for public transport, Google only to resolve
+a `maps.app.goo.gl` short link you open, and BeaconDB only when IP
+positioning is used. The MCP server sees your position and favorites only
+with `--allow-location`. Favorites and
 settings stay on your computer. Details: [docs/privacy.md](docs/privacy.md).
 
 ## License and attribution

@@ -3,6 +3,7 @@
 
 use crate::api::mapbox::{ApiError, MapboxClient};
 use crate::routing::{Maneuver, Route, RouteStep, TravelMode};
+use crate::utils::format::Units;
 use crate::utils::{LatLon, plain_text};
 use serde::Deserialize;
 
@@ -53,6 +54,8 @@ pub struct DirectionsRequest {
     pub waypoints: Vec<LatLon>,
     pub alternatives: bool,
     pub language: String,
+    /// Units of the distances in spoken instructions.
+    pub units: Units,
 }
 
 /// Parsed response.
@@ -102,11 +105,21 @@ struct RawLeg {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawStep {
     distance: f64,
     duration: f64,
     mode: Option<String>,
     maneuver: RawManeuver,
+    #[serde(default)]
+    voice_instructions: Vec<RawVoice>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawVoice {
+    distance_along_geometry: f64,
+    announcement: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -162,6 +175,12 @@ fn convert(raw: RawResponse, mode: TravelMode) -> Result<DirectionsResult, ApiEr
                     location: to_latlon(&s.maneuver.location)?,
                     bearing_after: s.maneuver.bearing_after,
                     travel: s.mode,
+                    voice: s
+                        .voice_instructions
+                        .into_iter()
+                        .filter(|v| v.distance_along_geometry.is_finite() && v.distance_along_geometry >= 0.0)
+                        .map(|v| (v.distance_along_geometry, plain_text(&v.announcement)))
+                        .collect(),
                 })
             })
             .collect();
@@ -173,6 +192,10 @@ fn convert(raw: RawResponse, mode: TravelMode) -> Result<DirectionsResult, ApiEr
             summary,
             geometry,
             steps,
+            legs: Vec::new(),
+            departure: None,
+            arrival: None,
+            transfers: None,
         });
     }
     if routes.is_empty() {
@@ -196,6 +219,8 @@ pub async fn directions(client: &MapboxClient, request: &DirectionsRequest) -> R
         ("geometries", "geojson".to_owned()),
         ("overview", "full".to_owned()),
         ("steps", "true".to_owned()),
+        ("voice_instructions", "true".to_owned()),
+        ("voice_units", if request.units == Units::Imperial { "imperial" } else { "metric" }.to_owned()),
         ("language", request.language.clone()),
     ];
     let raw: RawResponse = client.get_json(&path, &query).await?;

@@ -69,6 +69,7 @@ jobs:
           mkdir -p dist "$name"
           cp "target/${{ matrix.target }}/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
           cp packaging/linux/atlasterm.desktop packaging/linux/geoclue-atlasterm.conf "$name/"
+          cp -R skills "$name/"
           tar -czf "dist/$name.tar.gz" "$name"
       - name: Debian package
         run: |
@@ -112,6 +113,7 @@ jobs:
             name="atlasterm-$GITHUB_REF_NAME-$target"
             mkdir -p "$name"
             cp "target/$target/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+            cp -R skills "$name/"
             tar -czf "dist/$name.tar.gz" "$name"
           done
       - uses: actions/upload-artifact@v4
@@ -148,6 +150,7 @@ jobs:
           $name = "atlasterm-$env:GITHUB_REF_NAME-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path dist, $name | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/atlasterm.exe", README.md, LICENSE, CHANGELOG.md, mapbox.api.example -Destination $name
+          Copy-Item -Recurse skills -Destination $name
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
           Copy-Item "target/${{ matrix.target }}/release/atlasterm.exe" "dist/$name.exe"
       - uses: actions/upload-artifact@v4
@@ -185,6 +188,7 @@ jobs:
           name="atlasterm-$GITHUB_REF_NAME-aarch64-linux-android"
           mkdir -p dist "$name"
           cp target/aarch64-linux-android/release/atlasterm README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+          cp -R skills "$name/"
           tar -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:

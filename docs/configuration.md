@@ -62,11 +62,25 @@ Settings › *Clear cache* deletes everything.
 | `manual_location` | unset | Position used by the `manual` provider, `"lat,lon"`. Setting a manual position in the Location view stores it here. |
 | `lookup_address` | `true` | Look up the address of your position with the Mapbox Geocoding API while it is precise (±200 m or better, not IP-based): when first known, then after each move of more than 50 m, at most every 20 seconds. Shown in the Location and information views. `false` never sends your position for this. Settings › *My address*. |
 
+## `[transit]`
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | `true` | Public transport routes and departures through [Transitous](https://transitous.org), a free, community-run service. Only used when you choose public transport, ask for departures, or a command or MCP client does. `false` turns public transport off. |
+| `endpoint` | `"https://api.transitous.org"` | MOTIS 2 API (version 6) endpoint. Must be `https://`. |
+
+## `[navigation]`
+
+| Key | Default | Description |
+|---|---|---|
+| `voice` | `false` | Speak navigation instructions: `termux-tts-speak` on Android (Termux:API), `say` on macOS, `spd-say` or `espeak` on Linux and BSDs, Windows speech. Settings › *Voice*; `v` while navigating. |
+| `notifications` | `true` | Show the next instruction as a system notification: Termux:API on Android, `notify-send` on Linux and BSDs, Notification Center on macOS (none on Windows). Settings › *Notifications*. |
+
 ## `[routing]`
 
 | Key | Default | Description |
 |---|---|---|
-| `profile` | `"driving"` | Default travel mode: `driving`, `driving-traffic`, `walking`, `cycling`, `transit` (reported as unavailable with Mapbox). |
+| `profile` | `"driving"` | Default travel mode: `driving`, `driving-traffic`, `walking`, `cycling`, `transit` (public transport, Transitous). |
 | `alternatives` | `true` | Ask for alternative routes. Mapbox returns up to two for driving and cycling, none for walking. |
 
 ## `[network]`
@@ -84,6 +98,7 @@ system proxy settings on macOS and Windows, are honoured.
 |---|---|---|
 | `units` | `"metric"` | `metric` or `imperial` distances and speeds. |
 | `mouse` | `true` | Capture the mouse for clicks, dragging and the wheel. Disable it to select text with the mouse without holding `Shift`. |
+| `share_link` | `"openstreetmap"` | Kind of link copied with `k`: `openstreetmap`, `google`, `apple` or `geo` (a `geo:` URI). Settings › *Share links*. |
 
 ## `[logging]`
 

@@ -47,6 +47,10 @@ const RESULT_HIGHLIGHT: Rgb = [250, 190, 0];
 const ORIGIN: Rgb = [30, 150, 70];
 const DESTINATION: Rgb = [200, 40, 40];
 const FAVORITE: Rgb = [235, 170, 0];
+/// Tracks and waypoints loaded from files.
+const TRACK: Rgb = [170, 60, 200];
+/// Walking parts of a public transport route.
+pub const ROUTE_WALK: Rgb = [110, 110, 120];
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
 
@@ -55,6 +59,9 @@ const BLACK: Rgb = [0, 0, 0];
 pub struct RouteLine {
     pub points: Arc<[LatLon]>,
     pub selected: bool,
+    /// Drawn in this color rather than the route color (public transport
+    /// lines, walks).
+    pub color: Option<Rgb>,
 }
 
 /// The user's position.
@@ -75,6 +82,8 @@ pub enum MarkerKind {
     Origin,
     Destination,
     Favorite,
+    /// A waypoint loaded from a file.
+    Waypoint,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,6 +96,8 @@ pub struct Marker {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Overlay {
     pub routes: Vec<RouteLine>,
+    /// Lines loaded from GPX or GeoJSON files.
+    pub tracks: Vec<Arc<[LatLon]>>,
     pub location: Option<LocationMark>,
     pub markers: Vec<Marker>,
     /// Crosshair of the point-selection mode.
@@ -578,6 +589,10 @@ fn draw_pixels(frame: &mut Frame, t: &ScreenTransform, overlay: &Overlay, mode: 
         }
     }
     if !ascii {
+        for track in &overlay.tracks {
+            let points = t.line_to_screen(track);
+            frame.polyline(&points, if graphics { 3.0 * scale } else { 1.0 }, TRACK, graphics);
+        }
         // Alternatives first so the selected route is on top.
         let mut routes: Vec<&RouteLine> = overlay.routes.iter().collect();
         routes.sort_by_key(|r| r.selected);
@@ -586,12 +601,12 @@ fn draw_pixels(frame: &mut Frame, t: &ScreenTransform, overlay: &Overlay, mode: 
             if graphics {
                 if route.selected {
                     frame.polyline(&points, 7.0 * scale, ROUTE_CASING, true);
-                    frame.polyline(&points, 4.5 * scale, ROUTE, true);
+                    frame.polyline(&points, 4.5 * scale, route.color.unwrap_or(ROUTE), true);
                 } else {
                     frame.polyline(&points, 4.0 * scale, ROUTE_ALTERNATIVE, true);
                 }
             } else {
-                let color = if route.selected { ROUTE } else { ROUTE_ALTERNATIVE };
+                let color = if route.selected { route.color.unwrap_or(ROUTE) } else { ROUTE_ALTERNATIVE };
                 frame.polyline(&points, 1.0, color, false);
             }
         }
@@ -616,6 +631,7 @@ fn draw_pixels(frame: &mut Frame, t: &ScreenTransform, overlay: &Overlay, mode: 
             MarkerKind::Origin => (ORIGIN, Some('A')),
             MarkerKind::Destination => (DESTINATION, Some('B')),
             MarkerKind::Favorite => (FAVORITE, None),
+            MarkerKind::Waypoint => (TRACK, None),
         };
         frame.disc(at, r, color, 1.0, Some((WHITE, 2.0 * scale)));
         match label {
@@ -666,11 +682,20 @@ fn draw_cells(
         }
     };
     if ascii {
+        for track in &overlay.tracks {
+            let points = t.line_to_screen(track);
+            for w in points.windows(2) {
+                for cell in cell_line((w[0].0, w[0].1 / 2.0), (w[1].0, w[1].1 / 2.0), area) {
+                    put(cell, "%", TRACK, None);
+                }
+            }
+        }
         let mut routes: Vec<&RouteLine> = overlay.routes.iter().collect();
         routes.sort_by_key(|r| r.selected);
         for route in routes {
             let points = t.line_to_screen(&route.points);
-            let (symbol, color) = if route.selected { ("*", ROUTE) } else { (".", ROUTE_ALTERNATIVE) };
+            let (symbol, color) =
+                if route.selected { ("*", route.color.unwrap_or(ROUTE)) } else { (".", ROUTE_ALTERNATIVE) };
             for w in points.windows(2) {
                 for cell in cell_line((w[0].0, w[0].1 / 2.0), (w[1].0, w[1].1 / 2.0), area) {
                     put(cell, symbol, color, None);
@@ -693,6 +718,7 @@ fn draw_cells(
             MarkerKind::Origin => ("A", WHITE, Some(ORIGIN)),
             MarkerKind::Destination => ("B", WHITE, Some(DESTINATION)),
             MarkerKind::Favorite => (if ascii { "*" } else { "★" }, FAVORITE, None),
+            MarkerKind::Waypoint => (if ascii { "o" } else { "◇" }, TRACK, None),
         };
         put(to_cell(marker.position), symbol, fg, bg);
     }

@@ -4,6 +4,37 @@ All notable changes to AtlasTerm are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [semantic versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- Public transport through Transitous: itineraries with lines in their own
+  colors, stops, times, real-time delays, cancellations and transfers, and
+  the next departures near any point (`t` in the information view).
+- Turn-by-turn navigation (`n` in the route planner): next maneuver and
+  distance, remaining distance, time and arrival, spoken instructions in the
+  configured language (Mapbox voice instructions; termux-tts-speak, say,
+  spd-say/espeak, Windows speech), system notifications, rerouting after
+  leaving the route, arrival.
+- Commands for scripts with JSON output: `geocode`, `reverse`, `locate`,
+  `route`, `places`, `categories`, `departures`, `link`, `favorites`
+  (`list`, `export`, `import`). Places can be given as coordinates, `here`,
+  a map link or a name.
+- Map links: Google Maps (including short links), Apple Maps, OpenStreetMap
+  and `geo:` links open on the map (`atlasterm LINK`, or in the search);
+  `k` copies a link to the selected point or the position; Linux desktop
+  entry for `geo:` links; Termux share target.
+- GPX and GeoJSON: favorites export and import, tracks and waypoints on the
+  map (`--track`).
+- MCP server (`atlasterm mcp`, protocol revisions 2025-03-26 to 2026-07-28),
+  with the position and favorites only behind `--allow-location`.
+- Agent skill (`skills/atlasterm`, `atlasterm skill install`).
+
+### Changed
+
+- Commands work without a Mapbox token where they can (public transport,
+  links, favorites, position).
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
@@ -66,5 +97,6 @@ First release, by Cycl0o0.
   and a release workflow producing archives, Debian and RPM packages, a
   universal macOS binary, Windows executables and checksums.
 
+[0.3.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.1.0

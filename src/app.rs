@@ -5,8 +5,10 @@ use crate::api::geocoding::{self, ReverseGeocode};
 use crate::api::mapbox::{ApiError, MapboxClient, TokenKind, TokenStatus};
 use crate::api::search::{self, Category, Place, SearchParams};
 use crate::api::tilequery::{self, Surroundings};
+use crate::api::transitous::{Departure, TransitClient};
 use crate::config::{Config, STYLE_PRESETS};
 use crate::geolocation::{Fix, LocationEvent, LocationService, ProviderChoice, ProviderKind, ProviderStatus, Sink};
+use crate::links::{self, LinkTarget};
 use crate::map::caps::{ColorChoice, RendererChoice};
 use crate::map::mvt::VectorTile;
 use crate::map::raster::TileImage;
@@ -34,15 +36,51 @@ pub enum AppEvent {
     VectorTile(TileLoaded<VectorTile>),
     Location(LocationEvent),
     Token(Result<TokenStatus, ApiError>),
-    Search { id: u64, result: Result<Vec<Place>, ApiError> },
-    Reverse { id: u64, result: Result<ReverseGeocode, ApiError> },
-    PositionAddress { id: u64, result: Result<ReverseGeocode, ApiError> },
-    Nearby { id: u64, result: Result<Surroundings, ApiError> },
-    Places { id: u64, result: Result<PlaceResults, ApiError> },
+    Search {
+        id: u64,
+        result: Result<Vec<Place>, ApiError>,
+    },
+    Reverse {
+        id: u64,
+        result: Result<ReverseGeocode, ApiError>,
+    },
+    PositionAddress {
+        id: u64,
+        result: Result<ReverseGeocode, ApiError>,
+    },
+    Departures {
+        id: u64,
+        result: Result<Vec<Departure>, ApiError>,
+    },
+    /// A short map link, resolved.
+    LinkOpened(Result<LinkTarget, String>),
+    /// A new route after leaving the planned one during navigation.
+    Reroute {
+        id: u64,
+        result: Result<RoutePlan, RoutingError>,
+    },
+    Nearby {
+        id: u64,
+        result: Result<Surroundings, ApiError>,
+    },
+    Places {
+        id: u64,
+        result: Result<PlaceResults, ApiError>,
+    },
     Categories(Result<Vec<Category>, ApiError>),
-    Route { id: u64, result: Result<RoutePlan, RoutingError> },
-    RouteCandidates { id: u64, result: Result<Vec<Place>, ApiError> },
-    Clipboard { what: &'static str, text: String, result: Result<&'static str, String> },
+    Route {
+        id: u64,
+        result: Result<RoutePlan, RoutingError>,
+    },
+    RouteCandidates {
+        id: u64,
+        result: Result<Vec<Place>, ApiError>,
+    },
+    Clipboard {
+        what: &'static str,
+        text: String,
+        result: Result<&'static str, String>,
+    },
     CacheCleared(Result<(), String>),
 }
 
@@ -57,6 +95,7 @@ pub enum View {
     Settings,
     Help,
     About,
+    Navigation,
 }
 
 impl View {
@@ -71,6 +110,7 @@ impl View {
             View::Settings => "Settings",
             View::Help => "Help",
             View::About => "About",
+            View::Navigation => "Navigation",
         }
     }
 }
@@ -136,6 +176,8 @@ pub struct Selection {
     pub place: Option<Place>,
     pub reverse: Loadable<ReverseGeocode>,
     pub nearby: Loadable<Surroundings>,
+    /// Public transport departures nearby, when asked for (`t`).
+    pub departures: Loadable<Vec<Departure>>,
     request: u64,
 }
 
@@ -300,10 +342,13 @@ pub enum Setting {
     Units,
     TravelMode,
     Alternatives,
+    Voice,
+    Notifications,
     Provider,
     IpFallback,
     LookupAddress,
     Mouse,
+    ShareLink,
     Timeout,
     CacheSize,
     DefaultView,
@@ -312,17 +357,20 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 15] = [
+    pub const ALL: [Setting; 18] = [
         Setting::Style,
         Setting::Renderer,
         Setting::Colors,
         Setting::Units,
         Setting::TravelMode,
         Setting::Alternatives,
+        Setting::Voice,
+        Setting::Notifications,
         Setting::Provider,
         Setting::IpFallback,
         Setting::LookupAddress,
         Setting::Mouse,
+        Setting::ShareLink,
         Setting::Timeout,
         Setting::CacheSize,
         Setting::DefaultView,
@@ -363,6 +411,26 @@ pub enum ListTarget {
     Categories,
     RouteCandidates,
 }
+
+/// Turn-by-turn guidance in progress.
+pub struct Navigation {
+    pub guide: crate::navigation::Guide,
+    pub progress: crate::navigation::Progress,
+    /// The last instruction given.
+    pub instruction: Option<String>,
+    pub voice: bool,
+    pub rerouting: bool,
+    last_reroute: Option<Instant>,
+    reroute_request: u64,
+    /// A voice or notification helper failed (reported once).
+    helper_failed: bool,
+}
+
+/// Routes are recalculated at most this often while navigating.
+const REROUTE_INTERVAL: Duration = Duration::from_secs(20);
+
+/// Public transport lines without a color of their own.
+const TRANSIT_DEFAULT: [u8; 3] = [0, 130, 120];
 
 /// Positions at least this precise get their address looked up.
 pub const ADDRESS_ACCURACY_M: f64 = 200.0;
@@ -416,6 +484,13 @@ pub struct App {
     overridden: Vec<(Setting, Config)>,
     pub config_path: PathBuf,
     pub client: Option<MapboxClient>,
+    /// Public transport (Transitous), unless turned off.
+    pub transit: Option<TransitClient>,
+    /// Lines and points loaded from GPX or GeoJSON files (`--track`).
+    pub tracks: Vec<Arc<[LatLon]>>,
+    pub waypoints: Vec<LatLon>,
+    pending_fit: Option<(Vec<LatLon>, f64)>,
+    pub navigation: Option<Navigation>,
     pub token: TokenState,
     pub map: MapView,
     pub planner: Option<RoutePlanner>,
@@ -477,11 +552,8 @@ pub struct AppParts {
 
 impl App {
     pub fn new(parts: AppParts) -> App {
-        let planner = parts.client.clone().map(|c| {
-            RoutePlanner::new(vec![
-                Arc::new(crate::routing::MapboxRouter::new(c)) as Arc<dyn crate::routing::RouteProvider>
-            ])
-        });
+        let transit = parts.config.transit.client(Duration::from_secs(parts.config.network.timeout_secs));
+        let planner = crate::routing::planner(parts.client.clone(), transit.clone());
         let token = if parts.client.is_some() { TokenState::Checking } else { TokenState::Rejected("no token".into()) };
         let mode = parts.config.routing.profile;
         let provider = parts.config.geolocation.provider;
@@ -490,6 +562,11 @@ impl App {
             overridden: parts.overridden,
             config_path: parts.config_path,
             client: parts.client,
+            transit,
+            tracks: Vec::new(),
+            waypoints: Vec::new(),
+            pending_fit: None,
+            navigation: None,
             token,
             map: parts.map,
             planner,
@@ -660,9 +737,25 @@ impl App {
 
     /// The overlay drawn on the map.
     pub fn overlay(&self) -> Overlay {
-        let mut overlay = Overlay::default();
+        let mut overlay = Overlay { tracks: self.tracks.clone(), ..Overlay::default() };
+        overlay.markers.extend(self.waypoints.iter().map(|p| Marker { position: *p, kind: MarkerKind::Waypoint }));
+        let selected = self.route.plan.ready().and_then(|p| p.routes.get(self.route.selected_route));
         for (i, line) in self.route.lines.iter().enumerate() {
-            overlay.routes.push(RouteLine { points: line.clone(), selected: i == self.route.selected_route });
+            let is_selected = i == self.route.selected_route;
+            // Public transport: each leg in its line's color, walks in gray.
+            if is_selected && let Some(route) = selected.filter(|r| !r.legs.is_empty()) {
+                for leg in &route.legs {
+                    let color =
+                        if leg.is_walk() { crate::map::ROUTE_WALK } else { leg.color.unwrap_or(TRANSIT_DEFAULT) };
+                    overlay.routes.push(RouteLine {
+                        points: Arc::from(leg.geometry.as_slice()),
+                        selected: true,
+                        color: Some(color),
+                    });
+                }
+                continue;
+            }
+            overlay.routes.push(RouteLine { points: line.clone(), selected: is_selected, color: None });
         }
         overlay.location = self.current_fix().map(|f| LocationMark {
             position: f.position,
@@ -825,6 +918,19 @@ impl App {
                     };
                 }
             }
+            AppEvent::Departures { id, result } => {
+                if let Some(sel) = self.selection.as_mut().filter(|s| s.request == id) {
+                    sel.departures = match result {
+                        Ok(d) => Loadable::Ready(d),
+                        Err(e) => Loadable::Failed(e.to_string()),
+                    };
+                }
+            }
+            AppEvent::Reroute { id, result } => self.on_reroute(id, result),
+            AppEvent::LinkOpened(result) => match result {
+                Ok(target) => self.open_link_target(target),
+                Err(e) => self.error(format!("Cannot open the link: {e}")),
+            },
             AppEvent::Nearby { id, result } => {
                 if let Some(sel) = self.selection.as_mut().filter(|s| s.request == id) {
                     sel.nearby = match result {
@@ -963,6 +1069,9 @@ impl App {
                 // A route from "current location" follows the position.
                 self.dirty = true;
                 self.update_position_address();
+                if let Some(fix) = self.current_fix().filter(|f| !f.is_approximate()).cloned() {
+                    self.navigation_update(fix.position, fix.accuracy_m);
+                }
             }
         }
     }
@@ -1250,10 +1359,16 @@ impl App {
         }
     }
 
-    /// Centers the map on points with a suitable zoom.
+    /// Centers the map on points with a suitable zoom. Before the first
+    /// frame the map's size is unknown: the fit is then done when it is
+    /// drawn ([`App::apply_pending_fit`]).
     fn fit_map(&mut self, points: &[LatLon], max_zoom: f64) {
         let area = self.hits.map;
-        if points.is_empty() || area.width == 0 {
+        if points.is_empty() {
+            return;
+        }
+        if area.width == 0 {
+            self.pending_fit = Some((points.to_vec(), max_zoom));
             return;
         }
         let spec = self.map.raster_spec(area);
@@ -1280,6 +1395,7 @@ impl App {
             View::Location => self.on_location_key(key),
             View::Favorites => self.on_favorites_key(key),
             View::Settings => self.on_settings_key(key),
+            View::Navigation => self.on_navigation_key(key),
             View::Help | View::About | View::Info => self.on_scroll_key(key),
         }
     }
@@ -1307,6 +1423,8 @@ impl App {
             KeyCode::Char('o') => self.set_endpoint(Endpoint::Origin, sel.label(), sel.point),
             KeyCode::Char('d') => self.set_endpoint(Endpoint::Destination, sel.label(), sel.point),
             KeyCode::Char('*') => self.begin_favorite(sel.point, &sel.label()),
+            KeyCode::Char('k') => self.copy_share_link(sel.point, Some(&sel.label())),
+            KeyCode::Char('t') => self.load_departures(),
             KeyCode::Char('x') | KeyCode::Delete => {
                 self.selection = None;
                 self.info("Marker removed");
@@ -1476,6 +1594,7 @@ impl App {
             KeyCode::Char('[') => self.cycle_alternative(false),
             KeyCode::Char(']') => self.cycle_alternative(true),
             KeyCode::Char('t') => self.cycle_mode(true),
+            KeyCode::Char('n') => self.toggle_navigation(),
             KeyCode::Char('w') => {
                 std::mem::swap(&mut self.route.origin, &mut self.route.destination);
                 self.recalculate_if_planned();
@@ -1524,6 +1643,10 @@ impl App {
             KeyCode::Char('c') => match self.current_fix().map(|f| f.position) {
                 Some(p) => self.copy(p.to_decimal_string(), "position"),
                 None => self.warn("No position to copy"),
+            },
+            KeyCode::Char('k') => match self.current_fix().map(|f| f.position) {
+                Some(p) => self.copy_share_link(p, None),
+                None => self.warn("No position to share"),
             },
             KeyCode::Char('y') => match self.position_address.result.ready().and_then(|r| r.label()) {
                 Some(address) if self.precise_fix().is_some() => self.copy(address, "address"),
@@ -1709,6 +1832,242 @@ impl App {
 
     // ----- Actions -----
 
+    /// Shows the tracks and waypoints of a GPX or GeoJSON file; the map
+    /// shows them all unless it was placed already.
+    /// Fits the map postponed until its size was known.
+    pub fn apply_pending_fit(&mut self) {
+        if self.hits.map.width > 0
+            && let Some((points, max_zoom)) = self.pending_fit.take()
+        {
+            self.fit_map(&points, max_zoom);
+        }
+    }
+
+    pub fn add_file_content(&mut self, content: &crate::exchange::Collection) {
+        self.tracks.extend(content.tracks.iter().map(|t| Arc::from(t.points.as_slice())));
+        self.waypoints.extend(content.waypoints.iter().map(|w| w.position));
+        if !self.positioned {
+            let all: Vec<LatLon> = content.positions().collect();
+            self.fit_map(&all, 17.0);
+            self.positioned = true;
+        }
+    }
+
+    fn on_navigation_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Char('n') => self.toggle_navigation(),
+            KeyCode::Char('v') => {
+                if let Some(nav) = self.navigation.as_mut() {
+                    nav.voice = !nav.voice;
+                    let state = if nav.voice { "on" } else { "off" };
+                    self.info(format!("Voice guidance {state}"));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    // ----- Navigation -----
+
+    /// Starts guidance along the selected route, or stops it.
+    pub fn toggle_navigation(&mut self) {
+        if self.navigation.is_some() {
+            self.stop_navigation("Navigation stopped");
+            return;
+        }
+        let Some(route) = self.route.plan.ready().and_then(|p| p.routes.get(self.route.selected_route)).cloned() else {
+            self.warn("Plan a route first (Route view)");
+            return;
+        };
+        let Some(fix) = self.precise_fix().cloned() else {
+            self.warn("Navigation needs a precise position: press L to see the location providers");
+            return;
+        };
+        let zoom = match route.mode {
+            TravelMode::Walking | TravelMode::Cycling => 17.0,
+            _ => 16.0,
+        };
+        let guide = crate::navigation::Guide::new(route);
+        self.navigation = Some(Navigation {
+            progress: guide.start(),
+            guide,
+            instruction: None,
+            voice: self.config.navigation.voice,
+            rerouting: false,
+            last_reroute: None,
+            reroute_request: 0,
+            helper_failed: false,
+        });
+        self.follow = true;
+        self.positioned = true;
+        self.map.viewport_mut().set_center(fix.position);
+        self.map.viewport_mut().set_zoom(zoom);
+        self.view = View::Navigation;
+        self.focus = Focus::Panel;
+        self.info("Navigation started");
+        self.navigation_update(fix.position, fix.accuracy_m);
+    }
+
+    fn stop_navigation(&mut self, message: &str) {
+        self.navigation = None;
+        crate::navigation::clear_notification();
+        if self.view == View::Navigation {
+            self.view = View::Route;
+        }
+        self.info(message.to_owned());
+    }
+
+    /// Guidance for a new precise position.
+    fn navigation_update(&mut self, position: LatLon, accuracy_m: Option<f64>) {
+        let Some(nav) = self.navigation.as_mut() else { return };
+        let (progress, events) = nav.guide.update(position, accuracy_m);
+        nav.progress = progress;
+        for event in events {
+            match event {
+                crate::navigation::Event::Say(text) => self.give_instruction(text),
+                crate::navigation::Event::OffRoute => self.reroute(position),
+                crate::navigation::Event::Arrived => {
+                    self.stop_navigation("You have arrived");
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Shows an instruction, and says and notifies it when enabled.
+    fn give_instruction(&mut self, text: String) {
+        let (voice, notify) = (self.navigation.as_ref().is_some_and(|n| n.voice), self.config.navigation.notifications);
+        let mut failure = None;
+        if voice && let Err(e) = crate::navigation::speak(&text) {
+            failure = Some(format!("Voice unavailable: {e}"));
+        }
+        if notify && let Err(e) = crate::navigation::notify("AtlasTerm navigation", &text) {
+            failure = failure.or(Some(format!("Notifications unavailable: {e}")));
+        }
+        self.info(text.clone());
+        if let Some(nav) = self.navigation.as_mut() {
+            nav.instruction = Some(text);
+            if let Some(f) = failure
+                && !nav.helper_failed
+            {
+                nav.helper_failed = true;
+                tracing::warn!(target: "atlasterm::navigation", error = %f, "guidance helper");
+                self.warn(f);
+            }
+        }
+    }
+
+    /// A new route from `position` after leaving the planned one. Public
+    /// transport is not rerouted (Transitous asks for few requests).
+    fn reroute(&mut self, position: LatLon) {
+        let Some(nav) = self.navigation.as_ref() else { return };
+        let mode = nav.guide.route().mode;
+        if mode == TravelMode::Transit {
+            self.warn("You have left the planned route");
+            return;
+        }
+        if nav.rerouting || nav.last_reroute.is_some_and(|t| t.elapsed() < REROUTE_INTERVAL) {
+            return;
+        }
+        let (Some(planner), Some(destination)) = (self.planner.clone(), nav.guide.route().geometry.last().copied())
+        else {
+            return;
+        };
+        let id = self.next_id();
+        let request = RouteRequest {
+            origin: position,
+            destination,
+            mode,
+            alternatives: false,
+            language: self.language(),
+            units: self.units(),
+        };
+        if let Some(nav) = self.navigation.as_mut() {
+            nav.rerouting = true;
+            nav.last_reroute = Some(Instant::now());
+            nav.reroute_request = id;
+        }
+        self.info("Off the route: recalculating…");
+        self.spawn(async move { AppEvent::Reroute { id, result: planner.plan(&request).await } });
+    }
+
+    fn on_reroute(&mut self, id: u64, result: Result<RoutePlan, RoutingError>) {
+        let Some(nav) = self.navigation.as_mut().filter(|n| n.reroute_request == id) else { return };
+        nav.rerouting = false;
+        match result {
+            Ok(plan) => {
+                let Some(route) = plan.routes.first().cloned() else { return };
+                nav.guide = crate::navigation::Guide::new(route.clone());
+                nav.progress = nav.guide.start();
+                self.route.lines = vec![Arc::from(route.geometry.as_slice())];
+                self.route.selected_route = 0;
+                self.route.plan = Loadable::Ready(RoutePlan { routes: vec![route], notices: Vec::new() });
+                self.info("Route recalculated");
+                if let Some(fix) = self.precise_fix().cloned() {
+                    self.navigation_update(fix.position, fix.accuracy_m);
+                }
+            }
+            Err(e) => self.warn(format!("Recalculating the route failed: {e}")),
+        }
+    }
+
+    /// Copies a link to `point` in the configured format (`ui.share_link`).
+    fn copy_share_link(&mut self, point: LatLon, name: Option<&str>) {
+        let format = self.config.ui.share_link;
+        let link = format.link(point, self.map.viewport().zoom().max(15.0), name);
+        self.copy(link, "link");
+    }
+
+    /// Public transport departures near the selected point (Transitous).
+    fn load_departures(&mut self) {
+        let Some(transit) = self.transit.clone() else {
+            self.warn("Public transport is turned off (transit.enabled = false)");
+            return;
+        };
+        let Some(sel) = self.selection.as_mut() else { return };
+        sel.departures = Loadable::Loading;
+        let (id, point) = (sel.request, sel.point);
+        self.view = View::Info;
+        self.spawn(async move { AppEvent::Departures { id, result: transit.departures(point, 300, 12).await } });
+    }
+
+    /// Opens a map link (Google Maps, Apple Maps, OpenStreetMap, `geo:`):
+    /// its place is selected, or its text searched. Short links are
+    /// resolved first.
+    pub fn open_link(&mut self, text: &str) {
+        if links::is_short_link(text) {
+            let (link, timeout) = (text.trim().to_owned(), Duration::from_secs(self.config.network.timeout_secs));
+            self.info("Opening the link…");
+            self.spawn(async move {
+                let result = match links::resolve_short_link(&link, timeout).await {
+                    Ok(target) => links::parse(&target).ok_or_else(|| "no place in this link".to_owned()),
+                    Err(e) => Err(e),
+                };
+                AppEvent::LinkOpened(result)
+            });
+            return;
+        }
+        match links::parse(text) {
+            Some(target) => self.open_link_target(target),
+            None => self.warn("This link has no position or place AtlasTerm can read"),
+        }
+    }
+
+    fn open_link_target(&mut self, target: LinkTarget) {
+        match (target.position, target.query) {
+            (Some(point), title) => {
+                self.map.viewport_mut().set_center(point);
+                self.map.viewport_mut().set_zoom(target.zoom.unwrap_or(16.0).clamp(3.0, 19.0));
+                self.positioned = true;
+                self.follow = false;
+                self.select_point(point, title, None);
+            }
+            (None, Some(query)) => self.start_search(&query),
+            (None, None) => self.warn("This link has no position or place AtlasTerm can read"),
+        }
+    }
+
     /// Opens the search view and runs `query` (used by `--search`).
     pub fn start_search(&mut self, query: &str) {
         self.view = View::Search;
@@ -1720,6 +2079,11 @@ impl App {
     fn submit_search(&mut self) {
         let query = self.search.input.text().trim().to_owned();
         if query.is_empty() {
+            return;
+        }
+        // A pasted map link opens its place.
+        if links::is_link(&query) {
+            self.open_link(&query);
             return;
         }
         // Coordinates: reverse geocode the point instead of searching.
@@ -1782,6 +2146,7 @@ impl App {
             place: Some(place.clone()),
             reverse: Loadable::Idle,
             nearby: Loadable::Idle,
+            departures: Loadable::Idle,
             request: id,
         });
     }
@@ -1796,6 +2161,7 @@ impl App {
             place,
             reverse: if has_client { Loadable::Loading } else { Loadable::Failed("no Mapbox token".into()) },
             nearby: if has_client { Loadable::Loading } else { Loadable::Failed("no Mapbox token".into()) },
+            departures: Loadable::Idle,
             request: id,
         });
         if self.view != View::Favorites {
@@ -1982,6 +2348,7 @@ impl App {
             mode: self.route.mode,
             alternatives: self.config.routing.alternatives,
             language: self.language(),
+            units: self.units(),
         };
         self.spawn(async move { AppEvent::Route { id, result: planner.plan(&request).await } });
     }
@@ -2156,6 +2523,8 @@ impl App {
             Setting::Units => c.ui.units.label().to_owned(),
             Setting::TravelMode => c.routing.profile.label().to_owned(),
             Setting::Alternatives => on_off(c.routing.alternatives),
+            Setting::Voice => on_off(c.navigation.voice),
+            Setting::Notifications => on_off(c.navigation.notifications),
             Setting::Provider => {
                 if self.provider == c.geolocation.provider {
                     c.geolocation.provider.label().to_owned()
@@ -2166,6 +2535,7 @@ impl App {
             Setting::IpFallback => on_off(c.geolocation.ip_fallback),
             Setting::LookupAddress => on_off(c.geolocation.lookup_address),
             Setting::Mouse => on_off(c.ui.mouse),
+            Setting::ShareLink => c.ui.share_link.label().to_owned(),
             Setting::Timeout => format!("{} s (next start)", c.network.timeout_secs),
             Setting::CacheSize => format!("{} MB (next start)", c.cache.max_size_mb),
             Setting::DefaultView => match c.map.default_location {
@@ -2221,6 +2591,13 @@ impl App {
                 self.route.mode = self.config.routing.profile;
             }
             Setting::Alternatives => self.config.routing.alternatives = !self.config.routing.alternatives,
+            Setting::Voice => {
+                self.config.navigation.voice = !self.config.navigation.voice;
+                if let Some(nav) = self.navigation.as_mut() {
+                    nav.voice = self.config.navigation.voice;
+                }
+            }
+            Setting::Notifications => self.config.navigation.notifications = !self.config.navigation.notifications,
             Setting::Provider => {
                 let all = ProviderChoice::ALL;
                 let i = all.iter().position(|p| *p == self.config.geolocation.provider).unwrap_or(0);
@@ -2240,6 +2617,11 @@ impl App {
             Setting::Mouse => {
                 self.config.ui.mouse = !self.config.ui.mouse;
                 self.mouse_capture_request = Some(self.config.ui.mouse);
+            }
+            Setting::ShareLink => {
+                let all = links::LinkFormat::ALL;
+                let i = all.iter().position(|f| *f == self.config.ui.share_link).unwrap_or(0);
+                self.config.ui.share_link = all[cycle(i, forward, all.len())];
             }
             Setting::Timeout => {
                 let i = TIMEOUT_CHOICES.iter().position(|t| *t == self.config.network.timeout_secs).unwrap_or(2);

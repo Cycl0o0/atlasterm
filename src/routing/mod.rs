@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Route planning.
 //!
-//! Routes come from [`RouteProvider`]s. Mapbox Directions is the only
-//! provider shipped: it routes driving (with or without live traffic),
-//! walking and cycling. Mapbox has no public transport routing, so a transit
-//! request fails with [`RoutingError::Unsupported`] instead of returning a
-//! route for another mode. A transit-capable service can be added by
-//! implementing [`RouteProvider`] and registering it in [`RoutePlanner`].
+//! Routes come from [`RouteProvider`]s. Mapbox Directions routes driving
+//! (with or without live traffic), walking and cycling; Transitous routes
+//! public transport. Without a provider for a mode, a request fails with
+//! [`RoutingError::Unsupported`] instead of returning a route for another
+//! mode.
 
 use crate::api::directions::{self, DirectionsRequest, Profile};
 use crate::api::mapbox::{ApiError, MapboxClient};
+pub use crate::api::transitous::Leg as TransitLeg;
+use crate::api::transitous::{Itinerary, TransitClient};
 use crate::utils::LatLon;
 use crate::utils::format::{self, Units};
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,36 @@ impl TravelMode {
         let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0);
         Self::ALL[(i + 1) % Self::ALL.len()]
     }
+
+    /// The name used in the configuration and on the command line.
+    pub fn id(self) -> &'static str {
+        match self {
+            TravelMode::Driving => "driving",
+            TravelMode::DrivingTraffic => "driving-traffic",
+            TravelMode::Walking => "walking",
+            TravelMode::Cycling => "cycling",
+            TravelMode::Transit => "transit",
+        }
+    }
+}
+
+impl std::str::FromStr for TravelMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim().to_ascii_lowercase();
+        let alias = match s.as_str() {
+            "car" | "drive" => "driving",
+            "traffic" => "driving-traffic",
+            "walk" | "foot" => "walking",
+            "bike" | "bicycle" => "cycling",
+            "public-transport" | "public_transport" | "pt" | "bus" | "train" => "transit",
+            other => other,
+        };
+        TravelMode::ALL.into_iter().find(|m| m.id() == alias).ok_or_else(|| {
+            format!("unknown travel mode {s:?} (expected driving, driving-traffic, walking, cycling or transit)")
+        })
+    }
 }
 
 /// A maneuver as reported by the routing service (`turn` + `left`, …).
@@ -66,6 +97,20 @@ impl Maneuver {
     pub fn symbol(&self, ascii: bool) -> &'static str {
         let m = self.modifier.as_deref().unwrap_or("straight");
         match (self.kind.as_str(), m) {
+            ("walk", _) => {
+                if ascii {
+                    "."
+                } else {
+                    "⋯"
+                }
+            }
+            ("transit", _) => {
+                if ascii {
+                    "T"
+                } else {
+                    "▣"
+                }
+            }
             ("depart", _) => {
                 if ascii {
                     "o"
@@ -146,6 +191,9 @@ pub struct RouteStep {
     /// How this step is travelled as reported by the service (`driving`,
     /// `walking`, `cycling`, `pushing bike`, `ferry`, …).
     pub travel: Option<String>,
+    /// Spoken instructions: what to say, and how many meters before the end
+    /// of this step (the next maneuver) to say it.
+    pub voice: Vec<(f64, String)>,
 }
 
 /// A computed route.
@@ -158,12 +206,33 @@ pub struct Route {
     pub summary: String,
     pub geometry: Vec<LatLon>,
     pub steps: Vec<RouteStep>,
+    /// Public transport: the walks and rides, in order (empty otherwise).
+    pub legs: Vec<TransitLeg>,
+    /// Timed itineraries (public transport) leave and arrive at set times.
+    pub departure: Option<jiff::Timestamp>,
+    pub arrival: Option<jiff::Timestamp>,
+    pub transfers: Option<u32>,
 }
 
 impl Route {
-    /// `12 km · 18 min`
+    /// `12 km · 18 min`, or `08:12–08:39 · 27 min · 1 transfer`.
     pub fn headline(&self, units: Units) -> String {
-        format!("{} · {}", format::distance(self.distance_m, units), format::duration(self.duration_s))
+        match (self.departure, self.arrival) {
+            (Some(d), Some(a)) => {
+                let transfers = match self.transfers.unwrap_or(0) {
+                    0 => "direct".to_owned(),
+                    1 => "1 transfer".to_owned(),
+                    n => format!("{n} transfers"),
+                };
+                format!(
+                    "{}–{} · {} · {transfers}",
+                    format::local_time_hm(d),
+                    format::local_time_hm(a),
+                    format::duration(self.duration_s)
+                )
+            }
+            _ => format!("{} · {}", format::distance(self.distance_m, units), format::duration(self.duration_s)),
+        }
     }
 }
 
@@ -175,6 +244,7 @@ pub struct RouteRequest {
     pub mode: TravelMode,
     pub alternatives: bool,
     pub language: String,
+    pub units: Units,
 }
 
 /// Routes plus remarks worth showing to the user.
@@ -238,6 +308,7 @@ impl RouteProvider for MapboxRouter {
                 waypoints: vec![request.origin, request.destination],
                 alternatives: request.alternatives,
                 language: request.language.clone(),
+                units: request.units,
             };
             let result = directions::directions(&self.client, &api_request).await?;
             let mut notices = Vec::new();
@@ -258,6 +329,141 @@ impl RouteProvider for MapboxRouter {
             Ok(RoutePlan { routes: result.routes, notices })
         })
     }
+}
+
+/// Public transport routing with Transitous.
+pub struct TransitousRouter {
+    client: TransitClient,
+}
+
+impl TransitousRouter {
+    pub fn new(client: TransitClient) -> Self {
+        Self { client }
+    }
+}
+
+/// Length of a polyline in meters.
+fn length_m(points: &[LatLon]) -> f64 {
+    points.windows(2).map(|w| crate::utils::geodesy::distance_m(w[0], w[1])).sum()
+}
+
+/// One instruction per leg: walk to …, take … towards …, get off at ….
+fn leg_step(leg: &TransitLeg, distance_m: f64) -> RouteStep {
+    let instruction = if leg.is_walk() {
+        format!("Walk to {}", leg.to.name)
+    } else {
+        let towards = leg.headsign.as_ref().map(|h| format!(" towards {h}")).unwrap_or_default();
+        let stops = match leg.intermediate_stops + 1 {
+            1 => "1 stop".to_owned(),
+            n => format!("{n} stops"),
+        };
+        let cancelled = if leg.cancelled { " (cancelled)" } else { "" };
+        format!(
+            "Take {}{towards} at {} from {}, get off at {} ({stops}){cancelled}",
+            leg.title(),
+            format::local_time_hm(leg.departure),
+            leg.from.name,
+            leg.to.name
+        )
+    };
+    RouteStep {
+        instruction,
+        maneuver: Maneuver {
+            kind: if leg.is_walk() { "walk".into() } else { "transit".into() },
+            modifier: Some(leg.mode.to_lowercase()),
+        },
+        distance_m,
+        duration_s: (leg.arrival.as_second() - leg.departure.as_second()).max(0) as f64,
+        location: leg.from.position,
+        bearing_after: None,
+        travel: Some(leg.mode.to_lowercase()),
+        voice: Vec::new(),
+    }
+}
+
+/// An itinerary as a route: its rides as the summary, one step per leg and
+/// a final arrival step.
+pub fn itinerary_route(itinerary: Itinerary) -> Route {
+    let mut geometry: Vec<LatLon> = Vec::new();
+    let mut steps = Vec::new();
+    let mut distance = 0.0;
+    for leg in &itinerary.legs {
+        let leg_distance = leg.distance_m.unwrap_or_else(|| length_m(&leg.geometry));
+        distance += leg_distance;
+        steps.push(leg_step(leg, leg_distance));
+        let skip = usize::from(geometry.last().is_some() && geometry.last() == leg.geometry.first());
+        geometry.extend(leg.geometry.iter().skip(skip));
+    }
+    if let Some(last) = itinerary.legs.last() {
+        steps.push(RouteStep {
+            instruction: format!("Arrive at {}", last.to.name),
+            maneuver: Maneuver { kind: "arrive".into(), modifier: None },
+            distance_m: 0.0,
+            duration_s: 0.0,
+            location: last.to.position,
+            bearing_after: None,
+            travel: None,
+            voice: Vec::new(),
+        });
+    }
+    let rides: Vec<String> = itinerary.legs.iter().filter(|l| !l.is_walk()).map(TransitLeg::title).collect();
+    Route {
+        mode: TravelMode::Transit,
+        provider: "Transitous",
+        distance_m: distance,
+        duration_s: itinerary.duration_s,
+        summary: if rides.is_empty() { "Walk".to_owned() } else { rides.join(" → ") },
+        geometry,
+        steps,
+        departure: Some(itinerary.departure),
+        arrival: Some(itinerary.arrival),
+        transfers: Some(itinerary.transfers),
+        legs: itinerary.legs,
+    }
+}
+
+impl RouteProvider for TransitousRouter {
+    fn name(&self) -> &'static str {
+        "Transitous"
+    }
+
+    fn supports(&self, mode: TravelMode) -> bool {
+        mode == TravelMode::Transit
+    }
+
+    fn route<'a>(&'a self, request: &'a RouteRequest) -> RouteFuture<'a> {
+        Box::pin(async move {
+            let itineraries = self.client.plan(request.origin, request.destination, None).await?;
+            if itineraries.is_empty() {
+                return Err(RoutingError::Api(ApiError::NotFound(
+                    "Transitous found no public transport connection".into(),
+                )));
+            }
+            let routes: Vec<Route> = itineraries.into_iter().map(itinerary_route).collect();
+            let mut notices = Vec::new();
+            if routes.iter().any(|r| r.legs.iter().any(|l| l.cancelled)) {
+                notices.push("Some connections include a cancelled ride.".to_owned());
+            }
+            if routes.iter().all(|r| r.legs.iter().all(TransitLeg::is_walk)) {
+                notices.push("No public transport is faster than walking here.".to_owned());
+            }
+            notices.push(crate::api::transitous::ATTRIBUTION.to_owned());
+            Ok(RoutePlan { routes, notices })
+        })
+    }
+}
+
+/// A planner with the available providers: Mapbox Directions with a Mapbox
+/// client, Transitous with a transit client. `None` without either.
+pub fn planner(mapbox: Option<MapboxClient>, transit: Option<TransitClient>) -> Option<RoutePlanner> {
+    let mut providers: Vec<Arc<dyn RouteProvider>> = Vec::new();
+    if let Some(client) = mapbox {
+        providers.push(Arc::new(MapboxRouter::new(client)));
+    }
+    if let Some(client) = transit {
+        providers.push(Arc::new(TransitousRouter::new(client)));
+    }
+    (!providers.is_empty()).then(|| RoutePlanner::new(providers))
 }
 
 /// Dispatches requests to the first provider that supports the mode.
@@ -287,8 +493,8 @@ impl RoutePlanner {
         }
         let Some(provider) = self.providers.iter().find(|p| p.supports(request.mode)) else {
             let reason = if request.mode == TravelMode::Transit {
-                "Mapbox Directions does not offer public transport routing and no transit \
-                 provider is configured"
+                "Mapbox Directions does not offer public transport routing and Transitous is \
+                 turned off (transit.enabled)"
                     .to_owned()
             } else {
                 "no configured routing provider supports it".to_owned()
@@ -328,6 +534,10 @@ mod tests {
                     summary: String::new(),
                     geometry: vec![request.origin, request.destination],
                     steps: Vec::new(),
+                    legs: Vec::new(),
+                    departure: None,
+                    arrival: None,
+                    transfers: None,
                 };
                 // Misbehaving on purpose: also returns a driving route.
                 Ok(RoutePlan { routes: vec![route(TravelMode::Driving), route(request.mode)], notices: vec![] })
@@ -342,6 +552,7 @@ mod tests {
             mode,
             alternatives: true,
             language: "en".into(),
+            units: Units::Metric,
         }
     }
 

@@ -1,34 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Command-line interface and the non-interactive commands.
+//! The command line: the interactive map's options, and commands for
+//! scripts (with `--json`), the MCP server and the agent skill.
 
-use crate::api::geocoding::{self, AddressContext};
-use crate::api::mapbox::{ApiError, MapboxClient};
-use crate::api::search::{self, Place, SearchParams};
+use crate::exchange::Format;
 use crate::geolocation::ProviderChoice;
+use crate::links::LinkFormat;
 use crate::map::caps::{ColorChoice, RendererChoice};
+use crate::routing::TravelMode;
 use crate::utils::LatLon;
-use clap::Parser;
-use std::io::Write;
+use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-/// AtlasTerm: interactive maps, search, business discovery and routing in
-/// the terminal, powered by Mapbox.
+/// AtlasTerm: interactive maps, search, business discovery, routing and
+/// public transport in the terminal.
 #[derive(Debug, Parser)]
 #[command(
     name = "atlasterm",
     version,
     author = "Cycl0o0",
-    after_help = "Without a command, the interactive map starts. Press ? inside for help.\n\
+    after_help = "Without a command, the interactive map starts (on LINK, if given). Press ? inside for help.\n\
+                  Places can be given as LAT,LON, \"here\", a map link or a name to search for.\n\
                   The Mapbox token is read from ./mapbox.api or from mapbox.api next to the\n\
                   configuration file (see --token-file)."
 )]
 pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+
+    /// A map link or geo: URI to open (Google Maps, Apple Maps, OpenStreetMap)
+    #[arg(value_name = "LINK")]
+    pub link: Option<String>,
+
     /// Configuration file [default: ~/.config/atlasterm/config.toml]
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", global = true)]
     pub config: Option<PathBuf>,
 
     /// File holding the Mapbox access token
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", global = true)]
     pub token_file: Option<PathBuf>,
 
     /// Start centered on this position, e.g. 44.8378,-0.5792
@@ -43,11 +51,15 @@ pub struct Cli {
     #[arg(long, value_name = "QUERY", conflicts_with_all = ["geocode", "reverse_geocode"])]
     pub search: Option<String>,
 
-    /// Print the places matching QUERY and exit
+    /// Show a GPX or GeoJSON file (tracks and waypoints) on the map; repeatable
+    #[arg(long, value_name = "FILE")]
+    pub track: Vec<PathBuf>,
+
+    /// Print the places matching QUERY and exit (see also `atlasterm geocode`)
     #[arg(long, value_name = "QUERY", conflicts_with = "reverse_geocode")]
     pub geocode: Option<String>,
 
-    /// Print the address at LAT,LON and exit
+    /// Print the address at LAT,LON and exit (see also `atlasterm reverse`)
     #[arg(long, value_name = "LAT,LON", allow_hyphen_values = true)]
     pub reverse_geocode: Option<LatLon>,
 
@@ -72,6 +84,215 @@ pub struct Cli {
     pub provider: Option<ProviderChoice>,
 }
 
+/// Commands for scripts and other programs. With `--json`, each prints one
+/// JSON document. Exit status: 0 success, 1 nothing found, 2 error.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Find places, addresses, postcodes and points of interest
+    Geocode {
+        query: String,
+        /// Prefer results near LAT,LON
+        #[arg(long, value_name = "LAT,LON", allow_hyphen_values = true)]
+        near: Option<LatLon>,
+        /// Number of results (1-10)
+        #[arg(long, value_name = "N", default_value_t = 5, value_parser = clap::value_parser!(u8).range(1..=10))]
+        limit: u8,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the address at a point
+    Reverse {
+        #[arg(value_name = "LAT,LON", allow_hyphen_values = true)]
+        point: LatLon,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the current position
+    Locate {
+        /// Position provider (default: the configured one)
+        #[arg(long, value_name = "NAME")]
+        provider: Option<ProviderChoice>,
+        /// Longest wait for a position, in seconds
+        #[arg(long, value_name = "SECONDS", default_value_t = 30)]
+        timeout: u64,
+        /// Only accept a precise position (not IP-based)
+        #[arg(long)]
+        precise: bool,
+        /// Also look up the address (Mapbox)
+        #[arg(long)]
+        address: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Plan a route between two places
+    Route {
+        /// Start: LAT,LON, "here", a map link or a place name
+        #[arg(allow_hyphen_values = true)]
+        from: String,
+        /// Destination: LAT,LON, "here", a map link or a place name
+        #[arg(allow_hyphen_values = true)]
+        to: String,
+        /// driving, driving-traffic, walking, cycling or transit
+        #[arg(long, value_name = "MODE", default_value = "driving")]
+        mode: TravelMode,
+        /// Ask for alternative routes
+        #[arg(long)]
+        alternatives: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find businesses and places around a point
+    Places {
+        /// Name or kind of place, e.g. "boulangerie" (or use --category)
+        query: Option<String>,
+        /// Mapbox category id, e.g. cafe, restaurant, pharmacy (see `atlasterm categories`)
+        #[arg(long, value_name = "ID")]
+        category: Option<String>,
+        /// Search center: LAT,LON, "here", a map link or a place name
+        #[arg(long, value_name = "PLACE", default_value = "here", allow_hyphen_values = true)]
+        near: String,
+        /// Search radius in meters
+        #[arg(long, value_name = "METERS", default_value_t = 1000)]
+        radius: u32,
+        /// Number of results
+        #[arg(long, value_name = "N", default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=25))]
+        limit: u8,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the Mapbox place categories usable with `places --category`
+    Categories {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Next public transport departures near a stop or point (Transitous)
+    Departures {
+        /// LAT,LON, "here", a map link or a stop or place name
+        #[arg(allow_hyphen_values = true)]
+        at: String,
+        /// Stops within this many meters
+        #[arg(long, value_name = "METERS", default_value_t = 300)]
+        radius: u32,
+        /// Number of departures
+        #[arg(long, value_name = "N", default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=50))]
+        limit: u8,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read a map link (or LAT,LON) and print links to it for other map apps
+    Link {
+        /// A Google Maps, Apple Maps, OpenStreetMap or geo: link, or LAT,LON
+        #[arg(allow_hyphen_values = true)]
+        target: String,
+        /// Print only this kind of link: openstreetmap, google, apple or geo
+        #[arg(long, value_name = "FORMAT")]
+        format: Option<LinkFormat>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List, export or import favorites
+    Favorites {
+        #[command(subcommand)]
+        action: FavoritesAction,
+    },
+    /// Serve the Model Context Protocol on standard input and output
+    Mcp {
+        /// Offer a tool reporting the current position
+        #[arg(long)]
+        allow_location: bool,
+    },
+    /// Print or install the agent skill describing these commands
+    Skill {
+        #[command(subcommand)]
+        action: Option<SkillAction>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FavoritesAction {
+    /// List favorites
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write favorites as GPX waypoints or GeoJSON points
+    Export {
+        /// gpx or geojson
+        #[arg(long, value_name = "FORMAT", default_value = "gpx")]
+        format: Format,
+        /// File to write (default: standard output)
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Add the waypoints of a GPX or GeoJSON file to the favorites
+    Import { file: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillAction {
+    /// Print the skill (SKILL.md)
+    Print,
+    /// Write the skill into DIR/atlasterm/ (e.g. ~/.claude/skills)
+    Install {
+        #[arg(long, value_name = "DIR")]
+        dir: PathBuf,
+    },
+}
+
+impl Cli {
+    /// Parses the command line; map options are refused alongside a command.
+    pub fn parse_checked() -> Cli {
+        let cli = <Cli as Parser>::parse();
+        if let Err(e) = cli.check() {
+            let mut cmd = <Cli as clap::CommandFactory>::command();
+            cmd.error(clap::error::ErrorKind::ArgumentConflict, e).exit();
+        }
+        cli
+    }
+
+    /// Map options (and a link) only apply to the interactive map.
+    pub fn check(&self) -> Result<(), String> {
+        let Some(command) = &self.command else { return Ok(()) };
+        let map_options = [
+            ("LINK", self.link.is_some()),
+            ("--location", self.location.is_some()),
+            ("--zoom", self.zoom.is_some()),
+            ("--search", self.search.is_some()),
+            ("--track", !self.track.is_empty()),
+            ("--geocode", self.geocode.is_some()),
+            ("--reverse-geocode", self.reverse_geocode.is_some()),
+            ("--renderer", self.renderer.is_some()),
+            ("--color", self.color.is_some()),
+            ("--style", self.style.is_some()),
+            ("--provider", self.provider.is_some()),
+        ];
+        match map_options.iter().find(|(_, set)| *set) {
+            Some((name, _)) => {
+                Err(format!("{name} applies to the interactive map, not to the {} command", command.name()))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+impl Command {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Geocode { .. } => "geocode",
+            Command::Reverse { .. } => "reverse",
+            Command::Locate { .. } => "locate",
+            Command::Route { .. } => "route",
+            Command::Places { .. } => "places",
+            Command::Categories { .. } => "categories",
+            Command::Departures { .. } => "departures",
+            Command::Link { .. } => "link",
+            Command::Favorites { .. } => "favorites",
+            Command::Mcp { .. } => "mcp",
+            Command::Skill { .. } => "skill",
+        }
+    }
+}
+
 fn parse_zoom(s: &str) -> Result<f64, String> {
     let z: f64 = s.parse().map_err(|_| format!("{s:?} is not a number"))?;
     if (crate::config::MIN_ZOOM..=crate::config::MAX_ZOOM).contains(&z) {
@@ -79,104 +300,6 @@ fn parse_zoom(s: &str) -> Result<f64, String> {
     } else {
         Err(format!("zoom must be between {} and {}", crate::config::MIN_ZOOM, crate::config::MAX_ZOOM))
     }
-}
-
-fn context_line(ctx: &AddressContext) -> Option<String> {
-    let parts: Vec<&str> = [ctx.city(), ctx.region.as_deref(), ctx.country.as_deref()].into_iter().flatten().collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-fn write_place(out: &mut dyn Write, index: usize, place: &Place) -> std::io::Result<()> {
-    let kind = if place.feature_type == "poi" { "point of interest" } else { place.feature_type.as_str() };
-    let categories =
-        if place.categories.is_empty() { String::new() } else { format!(" ({})", place.categories.join(", ")) };
-    writeln!(out, "{index}. {} — {kind}{categories}", place.name)?;
-    if let Some(a) = place.address_line() {
-        writeln!(out, "   Address:     {a}")?;
-    }
-    writeln!(
-        out,
-        "   Coordinates: {}  ({})",
-        place.position.to_decimal_string(),
-        place.position.to_hemisphere_string()
-    )?;
-    if let Some(c) = context_line(&place.context) {
-        writeln!(out, "   Context:     {c}")?;
-    }
-    Ok(())
-}
-
-/// `--geocode`: prints matching places (addresses, places, postcodes and
-/// points of interest). Returns the number of results.
-pub async fn geocode(
-    client: &MapboxClient,
-    query: &str,
-    limit: u8,
-    language: &str,
-    near: Option<LatLon>,
-    out: &mut dyn Write,
-) -> Result<usize, ApiError> {
-    let params = SearchParams { proximity: near, bbox: None, limit, types: None, poi_category: None, language };
-    let places = search::forward(client, query, &params).await?;
-    let io = |e: std::io::Error| ApiError::InvalidResponse(format!("cannot write output: {e}"));
-    if places.is_empty() {
-        writeln!(out, "No results for {query:?}.").map_err(io)?;
-    }
-    for (i, place) in places.iter().enumerate() {
-        write_place(out, i + 1, place).map_err(io)?;
-    }
-    writeln!(out, "\n© Mapbox © OpenStreetMap").map_err(io)?;
-    Ok(places.len())
-}
-
-/// `--reverse-geocode`: prints the address hierarchy at a point. Returns
-/// whether an address was found.
-pub async fn reverse_geocode(
-    client: &MapboxClient,
-    point: LatLon,
-    language: &str,
-    out: &mut dyn Write,
-) -> Result<bool, ApiError> {
-    let result = geocoding::reverse(client, point, language).await?;
-    let io = |e: std::io::Error| ApiError::InvalidResponse(format!("cannot write output: {e}"));
-    writeln!(out, "Reverse geocoding of {} ({})", point.to_decimal_string(), point.to_hemisphere_string())
-        .map_err(io)?;
-    let Some(best) = result.best() else {
-        writeln!(out, "No address found: Mapbox has no result at this location.").map_err(io)?;
-        return Ok(false);
-    };
-    let c = &best.context;
-    let street_address = c.address.clone().or_else(|| (best.feature_type == "address").then(|| best.name.clone()));
-    let country = c.country.as_ref().map(|n| match &c.country_code {
-        Some(code) => format!("{n} ({code})"),
-        None => n.clone(),
-    });
-    let rows: [(&str, Option<String>); 8] = [
-        ("Address", street_address),
-        ("Street", c.street.clone()),
-        ("Neighborhood", c.neighborhood.clone()),
-        ("Postcode", c.postcode.clone()),
-        ("City", c.city().map(str::to_owned)),
-        ("District", c.district.clone()),
-        ("Region", c.region.clone()),
-        ("Country", country),
-    ];
-    for (label, value) in rows {
-        let value = value.unwrap_or_else(|| "not available".to_owned());
-        writeln!(out, "{label:<13} {value}").map_err(io)?;
-    }
-    if let Some(full) = &best.full_address {
-        writeln!(out, "{:<13} {full}", "Full address").map_err(io)?;
-    }
-    let precision = match &best.accuracy {
-        Some(a) => format!("{} ({a})", best.feature_type),
-        None => best.feature_type.clone(),
-    };
-    writeln!(out, "{:<13} {precision}", "Matched").map_err(io)?;
-    let types: Vec<&str> = result.features.iter().map(|f| f.feature_type.as_str()).collect();
-    writeln!(out, "{:<13} {}", "Levels", types.join(", ")).map_err(io)?;
-    writeln!(out, "\n© Mapbox © OpenStreetMap").map_err(io)?;
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -211,6 +334,27 @@ mod tests {
         assert_eq!(cli.provider, Some(ProviderChoice::Gpsd));
         assert_eq!(cli.color, Some(ColorChoice::Ansi256));
         assert_eq!(cli.limit, 5);
+        assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn parses_commands_and_links() {
+        let cli =
+            Cli::try_parse_from(["atlasterm", "route", "here", "-33.8,151.2", "--mode", "walk", "--json"]).unwrap();
+        let Some(Command::Route { from, to, mode, json, .. }) = cli.command else { panic!() };
+        assert_eq!((from.as_str(), to.as_str(), mode, json), ("here", "-33.8,151.2", TravelMode::Walking, true));
+        let cli = Cli::try_parse_from(["atlasterm", "geo:44.84,-0.57"]).unwrap();
+        assert_eq!(cli.link.as_deref(), Some("geo:44.84,-0.57"));
+        let cli =
+            Cli::try_parse_from(["atlasterm", "--config", "c.toml", "favorites", "export", "--format", "geojson"])
+                .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Favorites { action: FavoritesAction::Export { format: Format::Geojson, .. } })
+        ));
+        assert_eq!(cli.config, Some(PathBuf::from("c.toml")));
+        let cli = Cli::try_parse_from(["atlasterm", "skill", "install", "--dir", "/tmp/skills"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Skill { action: Some(SkillAction::Install { .. }) })));
     }
 
     #[test]
@@ -221,5 +365,10 @@ mod tests {
         assert!(Cli::try_parse_from(["atlasterm", "--geocode", "x", "--reverse-geocode", "1,2"]).is_err());
         assert!(Cli::try_parse_from(["atlasterm", "--search", "x", "--geocode", "y"]).is_err());
         assert!(Cli::try_parse_from(["atlasterm", "--limit", "0"]).is_err());
+        assert!(Cli::try_parse_from(["atlasterm", "route", "a", "b", "--mode", "teleport"]).is_err());
+        // Map options do not mix with commands.
+        let cli = Cli::try_parse_from(["atlasterm", "--zoom", "3", "locate"]).unwrap();
+        assert!(cli.check().unwrap_err().contains("--zoom"));
+        assert!(Cli::try_parse_from(["atlasterm", "locate", "--precise"]).unwrap().check().is_ok());
     }
 }

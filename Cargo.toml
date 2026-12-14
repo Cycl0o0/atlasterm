@@ -14,6 +14,7 @@ include = [
     "/src",
     "/tests",
     "/packaging",
+    "/skills",
     "/Cargo.toml",
     "/Cargo.lock",
     "/LICENSE",
@@ -39,16 +40,18 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jiff = "1"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "json", "query", "gzip", "system-proxy"] }
+roxmltree = "0.21"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = { version = "4.10", default-features = false }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "io-std", "process"] }
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
 unicode-width = "0.2"
+url = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -92,6 +95,8 @@ assets = [
     ["mapbox.api.example", "usr/share/doc/atlasterm/mapbox.api.example", "644"],
     ["packaging/linux/atlasterm.desktop", "usr/share/applications/atlasterm.desktop", "644"],
     ["packaging/linux/geoclue-atlasterm.conf", "usr/share/doc/atlasterm/geoclue-atlasterm.conf", "644"],
+    ["skills/atlasterm/SKILL.md", "usr/share/doc/atlasterm/skills/atlasterm/SKILL.md", "644"],
+    ["skills/atlasterm/references/json-output.md", "usr/share/doc/atlasterm/skills/atlasterm/references/json-output.md", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -104,4 +109,6 @@ assets = [
     { source = "mapbox.api.example", dest = "/usr/share/doc/atlasterm/mapbox.api.example", mode = "644", doc = true },
     { source = "packaging/linux/atlasterm.desktop", dest = "/usr/share/applications/atlasterm.desktop", mode = "644" },
     { source = "packaging/linux/geoclue-atlasterm.conf", dest = "/usr/share/doc/atlasterm/geoclue-atlasterm.conf", mode = "644", doc = true },
+    { source = "skills/atlasterm/SKILL.md", dest = "/usr/share/doc/atlasterm/skills/atlasterm/SKILL.md", mode = "644", doc = true },
+    { source = "skills/atlasterm/references/json-output.md", dest = "/usr/share/doc/atlasterm/skills/atlasterm/references/json-output.md", mode = "644", doc = true },
 ]
