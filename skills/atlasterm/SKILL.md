@@ -5,7 +5,7 @@ license: AGPL-3.0-only
 compatibility: Requires the atlasterm command (https://github.com/Cycl0o0/atlasterm) and network access. Searches, addresses, businesses and car, walking and cycling routes need a Mapbox token in mapbox.api; public transport (Transitous), links and favorites do not.
 metadata:
   author: Cycl0o0
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # AtlasTerm
