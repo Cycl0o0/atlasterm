@@ -661,7 +661,8 @@ mod tests {
     /// The skill follows the Agent Skills format.
     #[test]
     fn skill_frontmatter_is_valid() {
-        let front = SKILL_MD.strip_prefix("---\n").and_then(|s| s.split_once("\n---\n")).map(|(f, _)| f).unwrap();
+        let text = SKILL_MD.replace("\r\n", "\n");
+        let front = text.strip_prefix("---\n").and_then(|s| s.split_once("\n---\n")).map(|(f, _)| f).unwrap();
         let field = |name: &str| {
             front.lines().find_map(|l| l.strip_prefix(&format!("{name}: "))).map(str::trim).unwrap_or_default()
         };

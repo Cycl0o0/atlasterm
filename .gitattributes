@@ -1,0 +1,4 @@
+# Keep LF line endings on every platform (the agent skill and the test
+# fixtures are embedded or compared byte for byte).
+* text=auto eol=lf
+*.png binary
