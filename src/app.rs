@@ -2,17 +2,21 @@
 //! Application state, input handling and background requests.
 
 use crate::api::geocoding::{self, ReverseGeocode};
-use crate::api::mapbox::{ApiError, MapboxClient, TokenKind, TokenStatus};
+use crate::api::here::copyright::{self, Credit};
+use crate::api::mapbox::ApiError;
+use crate::api::nearby::{self, Surroundings};
 use crate::api::search::{self, Category, Place, SearchParams};
-use crate::api::tilequery::{self, Surroundings};
 use crate::api::transitous::{Departure, TransitClient};
-use crate::config::{Config, STYLE_PRESETS};
+use crate::api::valhalla::ValhallaClient;
+use crate::api::{Access, MapService, Notices, ServiceKind};
+use crate::config::Config;
 use crate::geolocation::{Fix, LocationEvent, LocationService, ProviderChoice, ProviderKind, ProviderStatus, Sink};
 use crate::links::{self, LinkTarget};
 use crate::map::caps::{ColorChoice, RendererChoice};
 use crate::map::mvt::VectorTile;
 use crate::map::raster::TileImage;
 use crate::map::tiles::TileLoaded;
+use crate::map::tiles::style_presets;
 use crate::map::{LocationMark, MapView, Marker, MarkerKind, Overlay, RouteLine};
 use crate::places::{self, PlaceQuery, PlaceResults, RADIUS_STEPS_M};
 use crate::routing::{RoutePlan, RoutePlanner, RouteRequest, RoutingError, TravelMode};
@@ -35,7 +39,11 @@ pub enum AppEvent {
     Tile(TileLoaded<TileImage>),
     VectorTile(TileLoaded<VectorTile>),
     Location(LocationEvent),
-    Token(Result<TokenStatus, ApiError>),
+    /// The answer of a map service to the check of its credentials.
+    Token {
+        service: ServiceKind,
+        result: Result<Access, ApiError>,
+    },
     Search {
         id: u64,
         result: Result<Vec<Place>, ApiError>,
@@ -67,7 +75,11 @@ pub enum AppEvent {
         id: u64,
         result: Result<PlaceResults, ApiError>,
     },
-    Categories(Result<Vec<Category>, ApiError>),
+    /// The categories of places of a map service.
+    Categories {
+        service: ServiceKind,
+        result: Result<Vec<Category>, ApiError>,
+    },
     Route {
         id: u64,
         result: Result<RoutePlan, RoutingError>,
@@ -158,11 +170,11 @@ pub struct StatusMessage {
     at: Instant,
 }
 
-/// Outcome of the startup token check.
+/// Outcome of the check of the map service's credentials.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenState {
     Checking,
-    Valid(TokenStatus),
+    Valid,
     Rejected(String),
     Unverified(String),
 }
@@ -336,6 +348,8 @@ pub struct FavoritesView {
 /// Settings shown in the settings view, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
+    /// The map service: Mapbox, HERE or TomTom.
+    Service,
     Style,
     GraphicsStyle,
     Renderer,
@@ -358,7 +372,8 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 19] = [
+    pub const ALL: [Setting; 20] = [
+        Setting::Service,
         Setting::Style,
         Setting::GraphicsStyle,
         Setting::Renderer,
@@ -428,10 +443,10 @@ pub struct Navigation {
     helper_failed: bool,
 }
 
-/// The style after (or before) `current` among the presets; a custom style
-/// is kept as the first choice.
-fn next_style(current: &str, forward: bool) -> String {
-    let mut list: Vec<String> = STYLE_PRESETS.iter().map(|s| s.to_string()).collect();
+/// The style after (or before) `current` among the presets of the service;
+/// a custom style is kept as the first choice.
+fn next_style(service: ServiceKind, current: &str, forward: bool) -> String {
+    let mut list: Vec<String> = style_presets(service).iter().map(|s| s.to_string()).collect();
     if !list.iter().any(|s| s == current) {
         list.insert(0, current.to_owned());
     }
@@ -451,6 +466,9 @@ pub const ADDRESS_ACCURACY_M: f64 = 200.0;
 const ADDRESS_MOVE_M: f64 = 50.0;
 /// …but not more often than this.
 const ADDRESS_INTERVAL: Duration = Duration::from_secs(20);
+/// How long to wait before checking again credentials that could not be
+/// checked, or asking again for notices that could not be fetched.
+const CHECK_RETRY: Duration = Duration::from_secs(600);
 
 /// The address of the current position, looked up while the position is
 /// precise (see [`ADDRESS_ACCURACY_M`]).
@@ -496,15 +514,25 @@ pub struct App {
     pub config: Config,
     overridden: Vec<(Setting, Config)>,
     pub config_path: PathBuf,
-    pub client: Option<MapboxClient>,
+    /// The client of the map service in use; `None` without its
+    /// credentials.
+    pub client: Option<MapService>,
     /// Public transport (Transitous), unless turned off.
     pub transit: Option<TransitClient>,
+    /// Routes from a service that needs no key, for what the map service
+    /// does not route; `None` when turned off.
+    pub open_router: Option<ValhallaClient>,
+    credential_files: Vec<(ServiceKind, PathBuf)>,
     /// Lines and points loaded from GPX or GeoJSON files (`--track`).
     pub tracks: Vec<Arc<[LatLon]>>,
     pub waypoints: Vec<LatLon>,
     pending_fit: Option<(Vec<LatLon>, f64)>,
     pub navigation: Option<Navigation>,
     pub token: TokenState,
+    /// What the map service asks to show with its maps, beyond its name.
+    pub notices: Option<Notices>,
+    /// When the credentials were last checked.
+    checked_at: Option<Instant>,
     pub map: MapView,
     pub planner: Option<RoutePlanner>,
     pub favorites: Result<FavoritesStore, String>,
@@ -556,7 +584,9 @@ pub struct AppParts {
     /// changed in the settings view.
     pub overridden: Vec<(Setting, Config)>,
     pub config_path: PathBuf,
-    pub client: Option<MapboxClient>,
+    pub client: Option<MapService>,
+    /// Credential files named on the command line, per service.
+    pub credential_files: Vec<(ServiceKind, PathBuf)>,
     pub map: MapView,
     pub favorites: Result<FavoritesStore, String>,
     pub tx: UnboundedSender<AppEvent>,
@@ -568,9 +598,12 @@ pub struct AppParts {
 
 impl App {
     pub fn new(parts: AppParts) -> App {
-        let transit = parts.config.transit.client(Duration::from_secs(parts.config.network.timeout_secs));
-        let planner = crate::routing::planner(parts.client.clone(), transit.clone());
-        let token = if parts.client.is_some() { TokenState::Checking } else { TokenState::Rejected("no token".into()) };
+        let timeout = Duration::from_secs(parts.config.network.timeout_secs);
+        let transit = parts.config.transit.client(timeout);
+        let open_router = parts.config.fallback.router(timeout);
+        let planner = crate::routing::planner(parts.client.clone(), open_router.clone(), transit.clone());
+        let token =
+            if parts.client.is_some() { TokenState::Checking } else { TokenState::Rejected("no credentials".into()) };
         let mode = parts.config.routing.profile;
         let provider = parts.config.geolocation.provider;
         let mut app = App {
@@ -579,11 +612,15 @@ impl App {
             config_path: parts.config_path,
             client: parts.client,
             transit,
+            open_router,
+            credential_files: parts.credential_files,
             tracks: Vec::new(),
             waypoints: Vec::new(),
             pending_fit: None,
             navigation: None,
             token,
+            notices: None,
+            checked_at: None,
             map: parts.map,
             planner,
             favorites: parts.favorites,
@@ -639,9 +676,7 @@ impl App {
 
     /// Starts background work: token check and location providers.
     pub fn start(&mut self) {
-        if let Some(client) = self.client.clone() {
-            self.spawn(async move { AppEvent::Token(client.validate_token().await) });
-        }
+        self.check_credentials();
         self.restart_location();
     }
 
@@ -683,9 +718,88 @@ impl App {
         self.set_status(Level::Error, text);
     }
 
-    fn require_client(&mut self) -> Option<MapboxClient> {
+    /// Asks the map service whether it accepts the credentials, and for
+    /// the notices that go with its maps.
+    fn check_credentials(&mut self) {
+        if let Some(client) = self.client.clone() {
+            self.token = TokenState::Checking;
+            self.checked_at = Some(Instant::now());
+            let service = client.kind();
+            self.spawn(async move { AppEvent::Token { service, result: client.check().await } });
+        }
+    }
+
+    /// Checks again what could not be checked, and fetches HERE's list of
+    /// suppliers again once it may no longer be kept.
+    fn recheck_credentials(&mut self) {
+        let Some(at) = self.checked_at else { return };
+        let due = match (&self.token, self.service(), &self.notices) {
+            (TokenState::Unverified(_), _, _) | (TokenState::Valid, ServiceKind::Here, None) => CHECK_RETRY,
+            (TokenState::Valid, ServiceKind::Here, Some(_)) => copyright::MAX_AGE,
+            _ => return,
+        };
+        if at.elapsed() >= due {
+            self.check_credentials();
+        }
+    }
+
+    /// The suppliers HERE asks to credit for what the map shows.
+    pub fn supplier_credits(&self) -> Vec<Credit> {
+        let Some(Notices::Here(suppliers)) = &self.notices else { return Vec::new() };
+        if self.map.service() != ServiceKind::Here {
+            return Vec::new();
+        }
+        // Text maps are drawn from the vector tiles, which have their own list.
+        let style = (!self.map.mode().is_text()).then(|| self.map.style());
+        let view = self.map.transform(self.hits.map).bounds();
+        // Past HERE's deepest level its tiles are shown enlarged: their
+        // suppliers are still those of that level.
+        suppliers.credits(style, self.map.viewport().zoom().min(copyright::MAX_LEVEL), &view)
+    }
+
+    /// The notice shown with the map: the service's own, with the suppliers
+    /// HERE credits for what is in view, as TomTom's Copyrights API words
+    /// it, or with the imagery of Mapbox's satellite styles.
+    pub fn attribution(&self) -> String {
+        let service = self.map.service();
+        match (service, &self.notices) {
+            (ServiceKind::TomTom, Some(Notices::TomTom(caption))) => caption.clone(),
+            (ServiceKind::Here, _) => {
+                let mut text = service.attribution().to_owned();
+                for credit in self.supplier_credits() {
+                    text.push_str(", ");
+                    text.push_str(&credit.label);
+                }
+                text
+            }
+            (ServiceKind::Mapbox, _) if !self.map.mode().is_text() && self.map.tiles().source().is_satellite() => {
+                format!("{} © Maxar", service.attribution())
+            }
+            // "Powered by Esri", then the suppliers of what the map shows.
+            (ServiceKind::Esri, Some(Notices::Esri(sources))) => {
+                let imagery = !self.map.mode().is_text() && self.map.tiles().source().is_satellite();
+                let suppliers = if imagery { sources.imagery.as_deref().unwrap_or("Esri") } else { &sources.map };
+                format!("{} · {suppliers}", service.attribution())
+            }
+            _ => service.attribution().to_owned(),
+        }
+    }
+
+    /// The map service in use (the configured one, even without its
+    /// credentials).
+    pub fn service(&self) -> ServiceKind {
+        self.client.as_ref().map_or(self.config.map.service, MapService::kind)
+    }
+
+    fn require_client(&mut self) -> Option<MapService> {
         if self.client.is_none() {
-            self.error("This needs a Mapbox token (see mapbox.api)");
+            let service = self.service();
+            self.error(format!(
+                "This needs a {} {} (see {})",
+                service.label(),
+                service.credentials_name(),
+                service.credentials_file()
+            ));
         }
         self.client.clone()
     }
@@ -695,7 +809,7 @@ impl App {
     }
 
     pub fn language(&self) -> String {
-        self.config.mapbox.language.clone()
+        self.config.map.language.clone()
     }
 
     /// Restarts the location providers with the current settings.
@@ -831,6 +945,7 @@ impl App {
     pub fn on_tick(&mut self) {
         // A lookup put off by the rate limit happens once it is due.
         self.update_position_address();
+        self.recheck_credentials();
         let busy = self.map.loading() > 0
             || self.search.results.is_loading()
             || self.places.results.is_loading()
@@ -878,19 +993,26 @@ impl App {
                 }
             }
             AppEvent::Location(ev) => self.on_location(ev),
-            AppEvent::Token(result) => match result {
-                Ok(status) => {
-                    if status.kind == TokenKind::Secret {
+            // An answer for the service used before a switch is not this one's.
+            AppEvent::Token { service, .. } if service != self.service() => self.dirty = false,
+            AppEvent::Token { service, result } => match result {
+                Ok(access) => {
+                    if access.secret_token {
                         self.warn("A secret (sk.) token is configured; a public (pk.) token is recommended");
                     }
-                    self.token = TokenState::Valid(status);
+                    // A list that could not be fetched again does not
+                    // replace the one in use.
+                    if access.notices.is_some() {
+                        self.notices = access.notices;
+                    }
+                    self.token = TokenState::Valid;
                 }
                 Err(e @ (ApiError::Unauthorized(_) | ApiError::Forbidden(_))) => {
-                    self.error(format!("Mapbox token rejected: {e}"));
+                    self.error(e.to_string());
                     self.token = TokenState::Rejected(e.to_string());
                 }
                 Err(e) => {
-                    self.warn(format!("Cannot verify the Mapbox token: {e}"));
+                    self.warn(format!("Cannot verify the {} {}: {e}", service.label(), service.credentials_name()));
                     self.token = TokenState::Unverified(e.to_string());
                 }
             },
@@ -981,7 +1103,10 @@ impl App {
                     }
                 }
             }
-            AppEvent::Categories(result) => {
+            // The categories of the service used before a switch are not
+            // this one's.
+            AppEvent::Categories { service, .. } if service != self.service() => self.dirty = false,
+            AppEvent::Categories { result, .. } => {
                 self.places.categories = match result {
                     Ok(list) => Loadable::Ready(list),
                     Err(e) => {
@@ -2023,7 +2148,11 @@ impl App {
                 nav.progress = nav.guide.start();
                 self.route.lines = vec![Arc::from(route.geometry.as_slice())];
                 self.route.selected_route = 0;
-                self.route.plan = Loadable::Ready(RoutePlan { routes: vec![route], notices: Vec::new() });
+                self.route.plan = Loadable::Ready(RoutePlan {
+                    routes: vec![route],
+                    notices: Vec::new(),
+                    attribution: plan.attribution,
+                });
                 self.info("Route recalculated");
                 if let Some(fix) = self.precise_fix().cloned() {
                     self.navigation_update(fix.position, fix.accuracy_m);
@@ -2174,33 +2303,43 @@ impl App {
 
     /// Selects a point and fetches its address and surroundings.
     pub fn select_point(&mut self, point: LatLon, title: Option<String>, place: Option<Place>) {
-        let id = self.next_id();
-        let has_client = self.client.is_some();
         self.selection = Some(Selection {
             point,
             title,
             place,
-            reverse: if has_client { Loadable::Loading } else { Loadable::Failed("no Mapbox token".into()) },
-            nearby: if has_client { Loadable::Loading } else { Loadable::Failed("no Mapbox token".into()) },
+            reverse: Loadable::Idle,
+            nearby: Loadable::Idle,
             departures: Loadable::Idle,
-            request: id,
+            request: 0,
         });
         if self.view != View::Favorites {
             self.view = View::Info;
             self.scroll = 0;
         }
-        let Some(client) = self.client.clone() else { return };
+        self.look_up_selection();
+    }
+
+    /// Asks the map service for the address and the surroundings of the
+    /// selected point; answers to earlier requests are then ignored.
+    fn look_up_selection(&mut self) {
+        let id = self.next_id();
+        let service = self.service();
+        let client = self.client.clone();
+        let Some(selection) = self.selection.as_mut() else { return };
+        selection.request = id;
+        // Without credentials the lookups say why they were not made.
+        let missing = client.is_none().then(|| format!("no {} {}", service.label(), service.credentials_name()));
+        selection.reverse = missing.clone().map_or(Loadable::Loading, Loadable::Failed);
+        selection.nearby = missing.map_or(Loadable::Loading, Loadable::Failed);
+        let point = selection.point;
+        let Some(client) = client else { return };
         let language = self.language();
         let c2 = client.clone();
         self.spawn(
             async move { AppEvent::Reverse { id, result: geocoding::reverse(&client, point, &language).await } },
         );
-        self.spawn(async move {
-            let result = tilequery::query(&c2, tilequery::STREETS_AND_TERRAIN, point, 60, tilequery::MAX_LIMIT)
-                .await
-                .map(|features| tilequery::summarize(&features));
-            AppEvent::Nearby { id, result }
-        });
+        let language = self.language();
+        self.spawn(async move { AppEvent::Nearby { id, result: nearby::around(&c2, point, &language).await } });
     }
 
     fn copy(&mut self, text: String, what: &'static str) {
@@ -2250,7 +2389,7 @@ impl App {
         self.route.mode = all[cycle(i, forward, all.len())];
         let supported = self.planner.as_ref().is_some_and(|p| p.supports(self.route.mode));
         if !supported {
-            self.warn(format!("{} routing is not available with Mapbox", self.route.mode.label()));
+            self.warn(format!("{} routing is not available with {}", self.route.mode.label(), self.service().label()));
         }
         self.recalculate_if_planned();
     }
@@ -2344,7 +2483,7 @@ impl App {
 
     pub fn calculate_route(&mut self) {
         let Some(planner) = self.planner.clone() else {
-            self.error("Routing needs a Mapbox token");
+            self.error("Routing needs a map service's credentials, or the services that need no key");
             return;
         };
         let fix = self.current_fix().map(|f| f.position);
@@ -2398,8 +2537,10 @@ impl App {
             && let Some(client) = self.require_client()
         {
             self.places.categories = Loadable::Loading;
-            let language = self.language();
-            self.spawn(async move { AppEvent::Categories(search::list_categories(&client, &language).await) });
+            let (language, service) = (self.language(), client.kind());
+            self.spawn(async move {
+                AppEvent::Categories { service, result: search::list_categories(&client, &language).await }
+            });
         }
     }
 
@@ -2522,8 +2663,14 @@ impl App {
         let mut out = self.config.clone();
         for (setting, file) in &self.overridden {
             match setting {
-                Setting::Style => out.map.style = file.map.style.clone(),
-                Setting::GraphicsStyle => out.map.graphics_style = file.map.graphics_style.clone(),
+                Setting::Service => out.map.service = file.map.service,
+                Setting::Style | Setting::GraphicsStyle => {
+                    let graphics = *setting == Setting::GraphicsStyle;
+                    for service in ServiceKind::ALL {
+                        let (style, graphics_style) = file.styles(service);
+                        out.set_style(service, graphics, if graphics { graphics_style } else { style }.to_owned());
+                    }
+                }
                 Setting::Renderer => out.map.renderer = file.map.renderer,
                 Setting::Colors => out.map.color = file.map.color,
                 Setting::Provider => out.geolocation.provider = file.geolocation.provider,
@@ -2533,6 +2680,69 @@ impl App {
         if let Err(e) = out.save(&self.config_path) {
             self.error(format!("Settings not saved: {e}"));
         }
+    }
+
+    /// Switches to the next map service whose credentials are found, and
+    /// tells whether there was one.
+    fn cycle_service(&mut self, forward: bool) -> bool {
+        let all = ServiceKind::ALL;
+        let start = all.iter().position(|k| *k == self.service()).unwrap_or(0);
+        let timeout = Duration::from_secs(self.config.network.timeout_secs);
+        let mut missing = Vec::new();
+        for step in 1..all.len() {
+            let kind = all[(start + if forward { step } else { all.len() - step }) % all.len()];
+            let explicit = self.credential_files.iter().find(|(k, _)| *k == kind).map(|(_, path)| path.as_path());
+            let client = self
+                .config
+                .resolve_credentials_file(kind, explicit, &self.config_path)
+                .map_err(|_| format!("no {}", kind.credentials_file()))
+                .and_then(|path| MapService::from_file(kind, &path, timeout));
+            match client {
+                Ok(client) => {
+                    self.set_service(client);
+                    return true;
+                }
+                Err(e) => missing.push(format!("{}: {e}", kind.label())),
+            }
+        }
+        self.warn(format!("No other map service can be used ({})", missing.join("; ")));
+        false
+    }
+
+    /// Uses another map service for the map, search, addresses, businesses
+    /// and, when it has routing, routes.
+    pub fn set_service(&mut self, client: MapService) {
+        let kind = client.kind();
+        self.config.map.service = kind;
+        let (style, graphics_style) = self.config.styles(kind);
+        self.map.set_service(kind, Some(client.clone()), style, graphics_style);
+        self.planner = crate::routing::planner(Some(client.clone()), self.open_router.clone(), self.transit.clone());
+        self.client = Some(client);
+        // Categories and their ids belong to a service.
+        self.places.categories = Loadable::Idle;
+        self.places.category = None;
+        self.places.picker = None;
+        // What the service before found is not shown under the name of
+        // this one, and its answers still on their way are ignored.
+        self.search.request = self.next_id();
+        self.search.results = Loadable::Idle;
+        self.places.request = self.next_id();
+        self.places.results = Loadable::Idle;
+        self.places.detail = false;
+        self.places.cursor = self.places.cursor.min(PLACES_FORM_ROWS - 1);
+        self.route.candidates_request = self.next_id();
+        self.route.candidates = Loadable::Idle;
+        self.route.candidates_for = None;
+        // The selected point and the position are looked up again.
+        if let Some(selection) = self.selection.as_mut() {
+            selection.place = None;
+        }
+        self.look_up_selection();
+        self.position_address = PositionAddress::default();
+        self.notices = None;
+        self.check_credentials();
+        self.repaint = true;
+        self.info(format!("Map service: {}", kind.label()));
     }
 
     /// A style, marked when it is the one drawn now.
@@ -2547,8 +2757,18 @@ impl App {
     pub fn setting_value(&self, setting: Setting) -> String {
         let c = &self.config;
         match setting {
-            Setting::Style => self.style_value(&c.map.style, false),
-            Setting::GraphicsStyle => self.style_value(&c.map.graphics_style, true),
+            Setting::Service => {
+                // The service of this session may be another than the
+                // configured one (`--service`, or credentials not found).
+                let configured =
+                    self.overridden.iter().find(|(s, _)| *s == Setting::Service).map(|(_, file)| file.map.service);
+                match configured.filter(|kind| *kind != self.service()) {
+                    Some(kind) => format!("{} (this session; configured: {})", self.service().label(), kind.label()),
+                    None => self.service().label().to_owned(),
+                }
+            }
+            Setting::Style => self.style_value(c.styles(self.service()).0, false),
+            Setting::GraphicsStyle => self.style_value(c.styles(self.service()).1, true),
             Setting::Renderer => format!("{} (using {})", c.map.renderer.label(), self.map.mode().label()),
             Setting::Colors => format!("{} (using {})", c.map.color.label(), self.map.depth().label()),
             Setting::Units => c.ui.units.label().to_owned(),
@@ -2582,16 +2802,25 @@ impl App {
     }
 
     fn change_setting(&mut self, setting: Setting, forward: bool) {
-        // Changing a setting here makes it a deliberate, persistent choice.
-        self.overridden.retain(|(s, _)| *s != setting);
+        // Changing a setting here makes it a deliberate, persistent choice;
+        // the map service only once another one is in use.
+        if setting != Setting::Service {
+            self.overridden.retain(|(s, _)| *s != setting);
+        }
         match setting {
-            Setting::Style => {
-                self.config.map.style = next_style(&self.config.map.style, forward);
-                self.map.set_styles(&self.config.map.style, &self.config.map.graphics_style);
+            Setting::Service => {
+                if !self.cycle_service(forward) {
+                    return;
+                }
+                self.overridden.retain(|(s, _)| *s != Setting::Service);
             }
-            Setting::GraphicsStyle => {
-                self.config.map.graphics_style = next_style(&self.config.map.graphics_style, forward);
-                self.map.set_styles(&self.config.map.style, &self.config.map.graphics_style);
+            Setting::Style | Setting::GraphicsStyle => {
+                let (service, graphics) = (self.service(), setting == Setting::GraphicsStyle);
+                let (style, graphics_style) = self.config.styles(service);
+                let next = next_style(service, if graphics { graphics_style } else { style }, forward);
+                self.config.set_style(service, graphics, next);
+                let (style, graphics_style) = self.config.styles(service);
+                self.map.set_styles(style, graphics_style);
             }
             Setting::Renderer => {
                 // Only what this terminal can show: stepping through the

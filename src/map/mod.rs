@@ -9,17 +9,19 @@ pub mod mvt;
 pub mod projection;
 pub mod raster;
 pub mod renderer;
+pub mod surroundings;
 pub mod textmap;
 pub mod tiles;
 pub mod viewport;
 
+use crate::api::{MapService, ServiceKind};
 use crate::map::caps::{ColorChoice, ColorDepth, GraphicsProtocol, RenderMode, RendererChoice, TerminalCaps};
 use crate::map::graphics::GraphicsEncoder;
 use crate::map::mvt::VectorTile;
 use crate::map::raster::TileImage;
 use crate::map::raster::{Frame, Rgb};
 use crate::map::textmap::{Charset, OverlayKind, OverlayLine, Palette, TextMap};
-use crate::map::tiles::{NetworkState, TileLoaded, TileManager, TileSource, VECTOR_MAX_ZOOM, VectorSource};
+use crate::map::tiles::{NetworkState, TileLoaded, TileManager, TileSource, VectorSource};
 use crate::map::viewport::{RasterSpec, ScreenTransform, Viewport};
 use crate::utils::LatLon;
 use crate::utils::format::{self, Units};
@@ -142,6 +144,8 @@ pub struct MapView {
     text_cache: Option<(TextKey, TextMap)>,
     /// Vector tile property holding names in the wanted language.
     name_key: String,
+    /// Language of names and labels (IETF tag).
+    language: String,
     caps: TerminalCaps,
     /// Style of character-cell maps (half blocks).
     style: String,
@@ -182,6 +186,7 @@ impl MapView {
             vectors,
             text_cache: None,
             name_key: "name_en".to_owned(),
+            language: "en".to_owned(),
             caps,
             renderer,
             color,
@@ -227,11 +232,40 @@ impl MapView {
         if self.mode.is_text() { self.vectors.state() } else { self.tiles.state() }
     }
 
-    /// Language of names on text maps (IETF tag, e.g. `en`).
+    /// Language of names on text maps and of the labels of raster tiles
+    /// drawn in a chosen language (IETF tag, e.g. `en`).
     pub fn set_language(&mut self, language: &str) {
-        let primary = language.split(['-', '_']).next().unwrap_or("en").to_lowercase();
-        self.name_key = format!("name_{primary}");
+        self.language = language.to_owned();
+        self.name_key = self.vectors.source().schema.name_key(language);
         self.text_cache = None;
+        self.apply_style();
+    }
+
+    /// The map service the tiles come from.
+    pub fn service(&self) -> ServiceKind {
+        self.tiles.source().service
+    }
+
+    /// Switches to another map service: its client (`None` without
+    /// credentials: nothing is fetched) and its styles.
+    pub fn set_service(&mut self, kind: ServiceKind, client: Option<MapService>, style: &str, graphics_style: &str) {
+        self.style = style.to_owned();
+        self.graphics_style = graphics_style.to_owned();
+        let source = self.raster_source(kind);
+        self.tiles.set_service(client.clone(), source);
+        self.vectors.set_service(client, VectorSource::of(kind));
+        self.name_key = self.vectors.source().schema.name_key(&self.language);
+        self.text_cache = None;
+        self.cached = None;
+        self.graphics_drawn = None;
+    }
+
+    /// The raster tiles of `service` for the current mode: its style, and
+    /// tiles of twice the density for graphics on high-density displays.
+    fn raster_source(&self, service: ServiceKind) -> TileSource {
+        let graphics = matches!(self.mode, RenderMode::Graphics(_));
+        let hidpi = graphics && self.device_scale() >= 2.0;
+        TileSource::new(service, if graphics { &self.graphics_style } else { &self.style }, hidpi, &self.language)
     }
 
     pub fn mode(&self) -> RenderMode {
@@ -276,14 +310,12 @@ impl MapView {
         self.apply_style();
     }
 
-    /// Points the tiles at the style of the current mode (and at @2x tiles
-    /// for graphics on high-density displays).
+    /// Points the tiles at the style of the current mode (and at tiles of
+    /// twice the density for graphics on high-density displays).
     fn apply_style(&mut self) {
-        let graphics = matches!(self.mode, RenderMode::Graphics(_));
-        let hidpi = graphics && self.device_scale() >= 2.0;
-        let style = if graphics { &self.graphics_style } else { &self.style };
-        if self.tiles.source().style != *style || self.tiles.source().hidpi != hidpi {
-            self.tiles.set_source(TileSource { style: style.clone(), hidpi });
+        let source = self.raster_source(self.service());
+        if *self.tiles.source() != source {
+            self.tiles.set_source(source);
             self.cached = None;
         }
     }
@@ -484,6 +516,7 @@ impl MapView {
                 &self.viewport,
                 spec,
                 source.tile_px(),
+                source.max_zoom(),
                 &mut |id| tiles.get(id),
                 [24, 26, 30],
                 fallback,
@@ -575,7 +608,7 @@ impl MapView {
         if self.text_cache.as_ref().map(|(k, _)| k) != Some(&key) {
             // Vector tiles are made for 512-pixel display: zoom z of the
             // web map convention uses tiles of zoom z - 1.
-            let z = ((zoom - 1.0).floor() as i64).clamp(0, VECTOR_MAX_ZOOM as i64) as u8;
+            let z = ((zoom - 1.0).floor() as i64).clamp(0, i64::from(self.vectors.source().max_zoom())) as u8;
             debug_assert_eq!(spec.scale, TEXT_SCALE);
             let visible = transform.visible_tiles(z);
             self.vectors.request(&visible);
@@ -604,8 +637,14 @@ impl MapView {
                 ColorDepth::Ansi256 | ColorDepth::Ansi16 => Some(&Palette::INDEXED),
                 ColorDepth::Mono => None,
             };
-            let options =
-                textmap::Options { zoom, name_key: &self.name_key, unicode: self.caps.unicode, charset, palette };
+            let options = textmap::Options {
+                schema: self.vectors.source().schema,
+                zoom,
+                name_key: &self.name_key,
+                unicode: self.caps.unicode,
+                charset,
+                palette,
+            };
             let overlay_lines: Vec<OverlayLine<'_>> = key
                 .lines
                 .iter()
@@ -804,8 +843,12 @@ mod tests {
 
     fn view(mode: RendererChoice) -> MapView {
         let notify: Notify<TileImage> = Arc::new(|_| {});
-        let tiles =
-            TileManager::new(None, None, TileSource { style: "mapbox/streets-v12".into(), hidpi: false }, notify);
+        let tiles = TileManager::new(
+            None,
+            None,
+            TileSource::new(ServiceKind::Mapbox, "mapbox/streets-v12", false, "en"),
+            notify,
+        );
         let vector_notify: Notify<VectorTile> = Arc::new(|_| {});
         let vectors = TileManager::new(None, None, VectorSource::streets(), vector_notify);
         let caps = TerminalCaps {

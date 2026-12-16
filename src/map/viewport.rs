@@ -5,6 +5,7 @@
 use crate::config::{MAX_ZOOM, MIN_ZOOM};
 use crate::map::projection::{self, MAX_LATITUDE, TileId, WORLD_TILE_PX};
 use crate::utils::LatLon;
+use crate::utils::geodesy::Bounds;
 
 /// Size of the raster the map is drawn into.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -167,6 +168,14 @@ impl ScreenTransform {
         self.meters_per_px
     }
 
+    /// The area the raster shows.
+    pub fn bounds(&self) -> Bounds {
+        let (nw, se) = (self.to_geo(0.0, 0.0), self.to_geo(2.0 * self.half_w, 2.0 * self.half_h));
+        // A raster wider than the world shows every longitude.
+        let (west, east) = if 2.0 * self.half_w >= self.world_px { (-180.0, 180.0) } else { (nw.lon, se.lon) };
+        Bounds { south: se.lat, west, north: nw.lat, east }
+    }
+
     /// Whole-world offset to apply to normalized x coordinates near `x` so
     /// that they use the copy of the world nearest the center.
     pub fn wrap_offset(&self, x: f64) -> f64 {
@@ -301,6 +310,20 @@ mod tests {
         assert!(nw.0 <= 100.0 && nw.1 <= 50.0);
         assert_eq!(t.wrap_offset(0.5), 0.0);
         assert_eq!(t.wrap_offset(1.49), 1.0);
+    }
+
+    #[test]
+    fn bounds_of_the_view() {
+        let b = Viewport::new(BORDEAUX, 14.0).transform(spec()).bounds();
+        assert!(b.west < BORDEAUX.lon && BORDEAUX.lon < b.east && b.south < BORDEAUX.lat && BORDEAUX.lat < b.north);
+        assert!(b.east - b.west < 0.03 && b.north - b.south < 0.01, "{b:?}");
+        // Across the antimeridian the west edge is the greater longitude.
+        let b = Viewport::new(LatLon { lat: 0.0, lon: 180.0 }, 8.0).transform(spec()).bounds();
+        assert!(b.west > 179.0 && b.east < -179.0, "{b:?}");
+        // The whole world, more than once.
+        let wide = RasterSpec { width: 600, ..spec() };
+        let b = Viewport::new(LatLon { lat: 0.0, lon: 20.0 }, 0.0).transform(wide).bounds();
+        assert_eq!((b.west, b.east), (-180.0, 180.0));
     }
 
     #[test]

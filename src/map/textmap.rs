@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Text maps, drawn from Mapbox Streets vector tiles.
+//! Text maps, drawn from the vector tiles of the map service in use: Mapbox
+//! Streets, HERE's tiles or TomTom's Orbis tiles, each read in its own
+//! words ([`Schema`]) and drawn the same way.
 //!
 //! Raster tiles cannot be shown legibly with characters: their labels and
 //! icons become noise. Text maps are drawn from the map data itself, with
@@ -24,6 +26,162 @@ use crate::utils::LatLon;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+/// How the vector tiles describe the map: each service has its own layers
+/// and names for the same things.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Schema {
+    /// Mapbox Streets v8.
+    MapboxStreets,
+    /// HERE Vector Tile API v2 ("OMV", derived from Tilezen).
+    HereOmv,
+    /// TomTom Orbis vector tiles.
+    TomTomOrbis,
+    /// Esri World Basemap v2 vector tiles.
+    EsriBasemap,
+}
+
+impl Schema {
+    /// Layers text maps use, in the order they are drawn (areas, lines,
+    /// then labels); the rest of each tile is skipped.
+    pub fn layers(self) -> &'static [&'static str] {
+        match self {
+            Schema::MapboxStreets => &[
+                "landuse",
+                "landuse_overlay",
+                "building",
+                "water",
+                "admin",
+                "waterway",
+                "road",
+                "place_label",
+                "natural_label",
+                "airport_label",
+                "transit_stop_label",
+                "poi_label",
+            ],
+            Schema::HereOmv => &["landuse", "buildings", "water", "boundaries", "roads", "places", "pois"],
+            Schema::TomTomOrbis => &[
+                "earth_cover",
+                "land_cover",
+                "land_use",
+                "buildings",
+                "water",
+                "boundaries",
+                "water_lines",
+                "transit",
+                "roads",
+                "places",
+                "carto_labels",
+                "poi",
+            ],
+            // Esri names its layers after what a map shows, with one layer
+            // per range of scales for waters.
+            Schema::EsriBasemap => &[
+                "Marine area",
+                "Bathymetry",
+                "Vegetation small scale",
+                "Admin0 forest or park",
+                "Admin1 forest or park",
+                "Openspace or forest",
+                "Park or farming",
+                "Golf course",
+                "Cemetery",
+                "Zoo",
+                "Beach",
+                "Water area small scale",
+                "Water area medium scale",
+                "Water area large scale",
+                "Water area",
+                "Building",
+                "Boundary line",
+                "Water line small scale",
+                "Water line medium scale",
+                "Water line large scale",
+                "Water line",
+                "Ferry",
+                "Railroad",
+                "Trail or path",
+                "Road tunnel",
+                "Road",
+                "Road/label",
+                "Admin0 point",
+                "Admin1 area/label",
+                "City small scale",
+                "City large scale",
+                "Neighborhood",
+                "Marine waterbody/label",
+                "Marine area/label",
+                "Ocean area/label",
+                "Water area small scale/label",
+                "Water area medium scale/label",
+                "Water area large scale/label",
+                "Water area/label",
+                "Water line medium scale/label",
+                "Water line large scale/label",
+                "Water line/label",
+                "Landform/label",
+                "Admin0 forest or park/label",
+                "Admin1 forest or park/label",
+                "Airport/label",
+                "Point of interest",
+                "Transportation place",
+                "Park or farming/label",
+                "Openspace or forest/label",
+                "Golf course/label",
+                "Zoo/label",
+                "Beach/label",
+                "Cemetery/label",
+                "Medical/label",
+                "Education/label",
+                "Landmark place",
+                "Arts and Entertainment place",
+                "Education place",
+                "Food and Drink place",
+                "Government or Public Facility place",
+                "Lodging place",
+                "Medical place",
+                "Outdoors place",
+                "Religion place",
+                "Shop or Service place",
+                "Sport place",
+            ],
+        }
+    }
+
+    /// The property holding a feature's name in a language (`fr`):
+    /// `name_fr` for Mapbox and TomTom, `name:fr` for HERE, `_name_fr` for
+    /// Esri (which shortens some languages its own way).
+    pub fn name_key(self, language: &str) -> String {
+        let language = language.trim().replace('_', "-").to_lowercase();
+        let primary = language.split('-').next().unwrap_or("en").to_owned();
+        match self {
+            Schema::MapboxStreets | Schema::TomTomOrbis => format!("name_{primary}"),
+            Schema::HereOmv => format!("name:{primary}"),
+            Schema::EsriBasemap => format!(
+                "_name_{}",
+                match (language.as_str(), primary.as_str()) {
+                    ("pt-br", _) => "pt_b",
+                    (_, "pt") => "pt_p",
+                    ("zh-tw" | "zh-hant" | "zh-hant-tw", _) => "zh_t",
+                    ("zh-hk" | "zh-mo" | "zh-hant-hk", _) => "zh_h",
+                    (_, "zh") => "zh_s",
+                    (_, "nb" | "nn") => "no",
+                    (_, primary) => primary,
+                }
+            ),
+        }
+    }
+
+    /// The properties a name is read from when the language asked for has
+    /// none, in order.
+    pub(crate) fn other_name_keys(self) -> &'static [&'static str] {
+        match self {
+            Schema::EsriBasemap => &["_name_global", "_name", "_name_local"],
+            _ => &["name"],
+        }
+    }
+}
 
 /// The characters a map is drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,10 +385,12 @@ const ROAD_NAME_MAJOR: Rgb = [242, 230, 180];
 /// Rendering options.
 #[derive(Debug, Clone)]
 pub struct Options<'a> {
+    /// How the tiles describe the map.
+    pub schema: Schema,
     /// Display zoom level (decides how many details are shown).
     pub zoom: f64,
-    /// Property holding names in the wanted language (`name_en`), with
-    /// `name` as fallback.
+    /// Property holding names in the wanted language (see
+    /// [`Schema::name_key`]), with `name` as fallback.
     pub name_key: &'a str,
     /// The terminal shows Unicode; otherwise names are folded to ASCII.
     pub unicode: bool,
@@ -273,6 +433,20 @@ fn lighten(c: Rgb, t: f64) -> Rgb {
     [mix(c[0]), mix(c[1]), mix(c[2])]
 }
 
+/// Zoom levels and ranks read from a tile are kept within this before they
+/// are counted with: a tile may hold any number.
+const MAX_TILE_NUMBER: f64 = 99.0;
+
+/// The group of the points of interest among labels (the lesser stops
+/// come after them).
+const POINT_PRIORITY: u8 = 4;
+/// Cells of map for each point of interest placed before the names of
+/// streets; the others are placed after them.
+const CELLS_PER_POINT: usize = 300;
+/// Cells of map for each road number: a service may give one for every
+/// stretch of every road in view.
+const CELLS_PER_SHIELD: usize = 200;
+
 struct Label {
     /// Group, then rank within it: lower is placed first.
     priority: (u8, i64),
@@ -287,6 +461,36 @@ struct Label {
 }
 
 /// The cells of the roads sharing a name (roads come in short pieces).
+/// Where the features of a tile go on the canvas.
+#[derive(Clone, Copy)]
+struct Sheet {
+    tile: TileId,
+    extent: u32,
+    offset: f64,
+}
+
+/// What a place name names.
+#[derive(Clone, Copy, PartialEq)]
+enum PlaceKind {
+    Country,
+    Region,
+    /// A city, town or village; `major` ones are written in bold.
+    Town {
+        major: bool,
+    },
+    /// A district or a neighbourhood.
+    Quarter,
+}
+
+/// A station or a stop, by what calls there.
+#[derive(Clone, Copy, PartialEq)]
+enum StopKind {
+    Rail,
+    /// Tram, metro, light rail, funicular, ferry.
+    Light,
+    Bus,
+}
+
 struct NamedRoad {
     class: u8,
     cells: HashSet<(i64, i64)>,
@@ -390,8 +594,152 @@ fn poi_color(class: &str) -> Rgb {
     }
 }
 
-/// Background and text colors of a road shield, from Mapbox's description
-/// of it (`rectangle-red`, `us-interstate`, …) and the road's class.
+/// The class of a road of Esri's tiles, from its `_symbol`: motorways,
+/// highways, their ramps, major, minor and local roads, service roads,
+/// pedestrian streets and tracks.
+fn esri_road(symbol: i64) -> Option<(u8, f64)> {
+    Some(match symbol {
+        0 => (MOTORWAY, 0.0),
+        1 => (TRUNK, 8.0),
+        2 => (MOTORWAY, 12.0),
+        3 => (PRIMARY, 10.0),
+        4 => (PRIMARY, 13.0),
+        5 => (SECONDARY, 13.0),
+        6 => (SECONDARY, 14.0),
+        7 | 9 => (STREET, 16.0),
+        8 => (SERVICE, 17.0),
+        10 => (PATH, 17.0),
+        _ => return None,
+    })
+}
+
+/// The colors of the shields of Esri's road numbers: its label classes 7
+/// to 74 go by pairs (a shield and its alternate), each named after a
+/// shape, a background and a text color ("Rectangle red white").
+const ESRI_SHIELDS: [(&str, &str); 34] = [
+    ("blue", "white"),
+    ("", "black"),
+    ("", "black"),
+    ("green", "white"),
+    ("red", "white"),
+    ("", "black"),
+    ("", "black"),
+    ("green", "white"),
+    ("yellow", "black"),
+    ("red", "white"),
+    ("blue", "white"),
+    ("", "black"),
+    ("", "black"),
+    ("blue", "white"),
+    ("red", "white"),
+    ("yellow", "black"),
+    ("green", "white"),
+    ("green", "white"),
+    ("", "black"),
+    ("", "black"),
+    ("blue", "white"),
+    ("yellow", "black"),
+    ("green", "white"),
+    ("green", "white"),
+    ("", "black"),
+    ("blue", "white"),
+    ("red", "white"),
+    ("green", "white"),
+    ("orange", "black"),
+    ("blue", "white"),
+    ("red", "white"),
+    ("green", "white"),
+    ("brown", "white"),
+    ("green", "white"),
+];
+
+/// How far a kind of HERE point of interest is from a landmark that helps
+/// to find one's way: 0 for those known to all around, 3 for utilities.
+/// HERE gives the points of a zoom level no order among themselves.
+fn here_poi_weight(kind: &str) -> i64 {
+    match kind {
+        "airport" | "aerodrome" | "hospital" | "university" | "museum" | "townhall" | "landmark" | "attraction"
+        | "theme_park" | "water_park" | "zoo" | "wildlife_park" | "aquarium" | "sports_centre" | "mall" | "park"
+        | "nature_reserve" | "ferry_terminal" | "marina" | "library" | "theatre" | "event_venue" | "peak"
+        | "viewpoint" | "waterfall" | "border_crossing" => 0,
+        "historical"
+        | "place_of_worship"
+        | "college"
+        | "school"
+        | "educational_institution"
+        | "government"
+        | "administrative"
+        | "courthouse"
+        | "embassy"
+        | "police"
+        | "fire_station"
+        | "post_office"
+        | "cinema"
+        | "arts_centre"
+        | "gallery"
+        | "hotel"
+        | "resort"
+        | "marketplace"
+        | "department_store"
+        | "garden"
+        | "golf_course"
+        | "cemetery"
+        | "camp_site"
+        | "beach_resort"
+        | "casino"
+        | "clinic"
+        | "health_centre" => 1,
+        "fuel"
+        | "parking"
+        | "parking_garage"
+        | "atm"
+        | "charging_station"
+        | "toilets"
+        | "telephone"
+        | "emergency_phone"
+        | "recycling"
+        | "waste_disposal"
+        | "car_wash"
+        | "car_repair"
+        | "car_parts"
+        | "tyres"
+        | "bicycle_repair_station"
+        | "rest_area"
+        | "utility"
+        | "storage"
+        | "taxi"
+        | "walking_junction"
+        | "meeting_point"
+        | "information" => 3,
+        _ => 2,
+    }
+}
+
+/// The kind of a HERE point of interest, from the first part of its
+/// category (`100-1000-0000`: eat and drink), in Mapbox's words.
+fn here_poi_class(category: &str) -> &'static str {
+    let mut parts = category.split('-');
+    match (parts.next().unwrap_or_default(), parts.next().unwrap_or_default()) {
+        ("100", _) => "food_and_drink",
+        ("200", _) => "arts_and_entertainment",
+        ("300", _) => "historic",
+        ("350", _) => "park_like",
+        ("400", _) => "motorist",
+        ("500", _) => "lodging",
+        ("550", _) => "sport_and_leisure",
+        ("600", _) => "store_like",
+        ("700", _) => "commercial_services",
+        ("800", "8000") => "medical",
+        ("800", "8200") => "education",
+        ("800", _) => "public_facilities",
+        ("900", _) => "building",
+        _ => "",
+    }
+}
+
+/// Background and text colors of a road shield, from the service's
+/// description of it (`rectangle-red`, `us-interstate`, …) and the road's
+/// class.
 fn shield_colors(shield: &str, text: &str, class: u8) -> (Rgb, Rgb) {
     const WHITE: Rgb = [255, 255, 255];
     const BLACK: Rgb = [16, 16, 20];
@@ -592,17 +940,25 @@ impl Canvas<'_> {
 
     /// A feature's name in the wanted language, fit for the terminal.
     fn name(&self, f: &Feature) -> Option<String> {
-        let name = f.str(self.options.name_key).or_else(|| f.str("name"))?;
+        let keys = std::iter::once(self.options.name_key).chain(self.options.schema.other_name_keys().iter().copied());
+        // An empty name in a language is no name in it.
+        let name = keys.filter_map(|key| f.str(key)).find(|name| !name.trim().is_empty())?;
         self.clean(name, 24)
     }
 
     fn clean(&self, text: &str, max: usize) -> Option<String> {
-        let text: String = text.chars().filter(|c| !c.is_control() && c.width().unwrap_or(0) > 0).collect();
-        let text = text.trim();
+        // Names written on several lines (HERE's seas) become one line;
+        // other control characters and characters without width are left out.
+        let words: Vec<String> = text
+            .split_whitespace()
+            .map(|word| word.chars().filter(|c| !c.is_control() && c.width().unwrap_or(0) > 0).collect::<String>())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let text = words.join(" ");
         if text.is_empty() {
             return None;
         }
-        let text = if self.options.unicode { text.to_owned() } else { ascii_fold(text) };
+        let text = if self.options.unicode { text } else { ascii_fold(&text) };
         // A name in a script that cannot be shown says nothing.
         let unknown = text.chars().filter(|c| *c == '?').count();
         if !self.options.unicode && unknown * 2 > text.chars().count() {
@@ -612,58 +968,105 @@ impl Canvas<'_> {
     }
 
     fn layer(&mut self, name: &str, layer: &Layer, tile: TileId, offset: f64) {
-        let extent = layer.extent;
+        let at = Sheet { tile, extent: layer.extent, offset };
         for f in &layer.features {
-            match (name, f.kind) {
-                ("water", GeomType::Polygon) => {
-                    let rings = self.project(f, tile, extent, offset);
-                    self.fill(&rings, Ground::Water);
-                }
-                ("landuse" | "landuse_overlay", GeomType::Polygon) => {
-                    if let Some(ground) = landuse_ground(f.str("class").unwrap_or_default()) {
-                        let rings = self.project(f, tile, extent, offset);
-                        self.fill(&rings, ground);
-                    }
-                }
-                ("building", GeomType::Polygon) => {
-                    if self.detail >= 18.0 && f.str("underground") != Some("true") {
-                        let rings = self.project(f, tile, extent, offset);
-                        self.fill(&rings, Ground::Building);
-                    }
-                }
-                ("admin", GeomType::Line) => self.border(f, tile, extent, offset),
-                ("waterway", GeomType::Line) => {
-                    let min_zoom = match f.str("class").unwrap_or_default() {
-                        "river" | "canal" => 9.0,
-                        "stream" => 14.0,
-                        _ => 16.0,
-                    };
-                    if self.detail >= min_zoom {
-                        for part in self.project(f, tile, extent, offset) {
-                            self.stroke(&part, WATERWAY, SOLID);
-                        }
-                    }
-                }
-                ("road", GeomType::Line) => self.road(f, tile, extent, offset),
-                ("road", GeomType::Point) => self.shield_point(f, tile, extent, offset),
-                ("place_label", GeomType::Point) => self.place(f, tile, extent, offset),
-                ("natural_label", GeomType::Point | GeomType::Line) => self.natural(f, tile, extent, offset),
-                ("airport_label", GeomType::Point) => self.airport(f, tile, extent, offset),
-                ("transit_stop_label", GeomType::Point) => self.transit_stop(f, tile, extent, offset),
-                ("poi_label", GeomType::Point) => self.poi(f, tile, extent, offset),
-                _ => {}
+            match self.options.schema {
+                Schema::MapboxStreets => self.mapbox_feature(name, f, at),
+                Schema::HereOmv => self.here_feature(name, f, at),
+                Schema::TomTomOrbis => self.tomtom_feature(name, f, at),
+                Schema::EsriBasemap => self.esri_feature(name, f, at),
             }
         }
     }
 
-    fn border(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
-        // Borders at sea are not drawn, and of disputed borders only the
-        // version shown to all (or, as Mapbox does by default, the US one).
-        let worldview = f.str("worldview").unwrap_or("all");
-        if f.str("maritime") == Some("true") || !(worldview == "all" || worldview.split(',').any(|w| w == "US")) {
+    // ----- What every schema is turned into -----
+
+    /// Fills a polygon feature with `ground`.
+    fn area(&mut self, f: &Feature, at: Sheet, ground: Ground) {
+        let rings = self.project(f, at.tile, at.extent, at.offset);
+        self.fill(&rings, ground);
+    }
+
+    /// Strokes a line feature; returns the cells it passes, in order.
+    fn line(&mut self, f: &Feature, at: Sheet, id: u8, style: Stroke) -> Vec<(i64, i64)> {
+        let mut cells = Vec::new();
+        for part in self.project(f, at.tile, at.extent, at.offset) {
+            cells.extend(self.stroke(&part, id, style));
+        }
+        cells
+    }
+
+    fn cell(&self, f: &Feature, at: Sheet) -> Option<(i64, i64)> {
+        self.point_cell(f, at.tile, at.extent, at.offset)
+    }
+
+    /// The cell at the middle of what is visible of a line (where the name
+    /// of a river goes).
+    fn middle(&self, f: &Feature, at: Sheet) -> Option<(i64, i64)> {
+        let steps: Vec<Step> =
+            self.project(f, at.tile, at.extent, at.offset).iter().flat_map(|part| self.trace(part)).collect();
+        steps.get(steps.len() / 2).map(|s| (s.x / self.dx, s.y / self.dy))
+    }
+
+    /// The cells a line passes, in order, without drawing it.
+    fn cells_along(&self, f: &Feature, at: Sheet) -> Vec<(i64, i64)> {
+        let mut cells: Vec<(i64, i64)> = Vec::new();
+        for part in self.project(f, at.tile, at.extent, at.offset) {
+            for step in self.trace(&part) {
+                let cell = (step.x / self.dx, step.y / self.dy);
+                if cells.last() != Some(&cell) {
+                    cells.push(cell);
+                }
+            }
+        }
+        cells
+    }
+
+    /// The name of a road of class `id`, given apart from the road itself
+    /// as a line along it (Esri): written where roads of that class are
+    /// drawn.
+    fn way_name(&mut self, f: &Feature, at: Sheet, (id, min_zoom): (u8, f64)) {
+        if self.detail < min_zoom || id < STREET {
             return;
         }
-        let (id, min_zoom) = match f.number("admin_level").unwrap_or(0.0) as i64 {
+        let Some(name) = self.name(f) else { return };
+        let cells = self.cells_along(f, at);
+        if cells.is_empty() {
+            return;
+        }
+        let road = self.roads.entry(name).or_insert_with(|| NamedRoad { class: id, cells: HashSet::new() });
+        road.class = road.class.max(id);
+        road.cells.extend(cells);
+    }
+
+    /// The name of an airport, or its code.
+    fn airport_label(&mut self, cell: (i64, i64), text: String, rank: i64) {
+        self.labels.push(Label {
+            priority: (2, rank),
+            text,
+            at: cell,
+            marker: None,
+            fg: AIRPORT_LABEL,
+            bg: None,
+            bold: true,
+        });
+    }
+
+    /// A river, a canal, a stream or a ditch, each from its zoom level.
+    fn waterway(&mut self, f: &Feature, at: Sheet, kind: &str) {
+        let min_zoom = match kind {
+            "river" | "canal" => 9.0,
+            "stream" => 14.0,
+            _ => 16.0,
+        };
+        if self.detail >= min_zoom {
+            self.line(f, at, WATERWAY, SOLID);
+        }
+    }
+
+    /// A border: of a country (level 0), of its regions (1) or below (2).
+    fn boundary(&mut self, f: &Feature, at: Sheet, level: u8) {
+        let (id, min_zoom) = match level {
             0 => (BORDER, 0.0),
             1 => (BORDER_MINOR, 5.0),
             _ => (BORDER_MINOR, 9.0),
@@ -672,26 +1075,21 @@ impl Canvas<'_> {
             return;
         }
         let style = self.stroke_style(id);
-        for part in self.project(f, tile, extent, offset) {
-            self.stroke(&part, id, style);
-        }
+        self.line(f, at, id, style);
     }
 
-    fn road(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
-        let Some((id, min_zoom)) = road_class(f.str("class").unwrap_or_default()) else { return };
+    /// A road or a railway of class `id`, shown from `min_zoom`. `sign` is
+    /// the road's number with the colors of its shield.
+    fn way(&mut self, f: &Feature, at: Sheet, (id, min_zoom): (u8, f64), tunnel: bool, sign: Option<(&str, Rgb, Rgb)>) {
         if self.detail < min_zoom {
             return;
         }
         // Tunnels: only those of main roads are shown, dashed.
-        let tunnel = f.str("structure") == Some("tunnel");
         if tunnel && id < SECONDARY {
             return;
         }
         let style = if tunnel { Stroke { dash: Some((2, 4)), wide: false } } else { self.stroke_style(id) };
-        let mut cells = Vec::new();
-        for part in self.project(f, tile, extent, offset) {
-            cells.extend(self.stroke(&part, id, style));
-        }
+        let cells = self.line(f, at, id, style);
         if cells.is_empty() {
             return;
         }
@@ -702,20 +1100,20 @@ impl Canvas<'_> {
             road.class = road.class.max(id);
             road.cells.extend(cells.iter().copied());
         }
-        if id >= SECONDARY {
-            self.shield(f, cells[cells.len() / 2], id);
+        if id >= SECONDARY
+            && let Some((text, bg, fg)) = sign
+        {
+            self.sign(cells[cells.len() / 2], text, bg, fg, id);
         }
     }
 
     /// The number of a main road, as a shield.
-    fn shield(&mut self, f: &Feature, at: (i64, i64), class: u8) {
-        let Some(text) = f.str("ref").and_then(|r| self.clean(r, 9)) else { return };
-        let (bg, fg) =
-            shield_colors(f.str("shield").unwrap_or_default(), f.str("shield_text_color").unwrap_or_default(), class);
+    fn sign(&mut self, cell: (i64, i64), text: &str, bg: Rgb, fg: Rgb, class: u8) {
+        let Some(text) = self.clean(text, 9) else { return };
         self.labels.push(Label {
             priority: (2, i64::from(MOTORWAY - class.min(MOTORWAY))),
             text,
-            at,
+            at: cell,
             marker: None,
             fg,
             bg: Some(bg),
@@ -723,101 +1121,52 @@ impl Canvas<'_> {
         });
     }
 
-    /// At low zoom levels Mapbox gives the places of shields as points.
-    fn shield_point(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
-        let Some((id, _)) = road_class(f.str("class").unwrap_or_default()) else { return };
-        if id >= SECONDARY
-            && f.str("ref").is_some()
-            && let Some(at) = self.point_cell(f, tile, extent, offset)
-        {
-            self.shield(f, at, id);
-        }
-    }
-
-    fn place(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
+    /// The name of a country, a region, a town or a part of a town; lower
+    /// ranks are placed first.
+    fn place_label(&mut self, cell: (i64, i64), mut text: String, kind: PlaceKind, rank: i64) {
         let zoom = self.options.zoom;
-        let rank = f.number("symbolrank").unwrap_or(20.0) as i64;
-        let (fg, bold, upper) = match f.str("class").unwrap_or_default() {
-            "country" if zoom < 7.0 => (PLACE, true, true),
-            "state" if (4.0..9.0).contains(&zoom) => (STATE, false, true),
-            "settlement" if rank <= 13 => (PLACE, true, false),
-            "settlement" => (PLACE_MINOR, false, false),
-            "settlement_subdivision" => (SUBDIVISION, false, false),
-            _ => return,
+        let (fg, bold, upper) = match kind {
+            PlaceKind::Country if zoom < 7.0 => (PLACE, true, true),
+            PlaceKind::Region if (4.0..9.0).contains(&zoom) => (STATE, false, true),
+            PlaceKind::Country | PlaceKind::Region => return,
+            PlaceKind::Town { major: true } => (PLACE, true, false),
+            PlaceKind::Town { major: false } => (PLACE_MINOR, false, false),
+            PlaceKind::Quarter => (SUBDIVISION, false, false),
         };
-        let Some(at) = self.point_cell(f, tile, extent, offset) else { return };
-        let Some(mut text) = self.name(f) else { return };
         if upper {
             text = text.to_uppercase();
         }
-        self.labels.push(Label { priority: (0, rank), text, at, marker: None, fg, bg: None, bold });
+        self.labels.push(Label { priority: (0, rank), text, at: cell, marker: None, fg, bg: None, bold });
     }
 
-    fn natural(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
-        let rank = f.number("filterrank").unwrap_or(5.0) as i64;
-        if rank > 3 && self.options.zoom < 15.0 {
-            return;
-        }
-        let at = match f.kind {
-            GeomType::Point => self.point_cell(f, tile, extent, offset),
-            // Rivers: the middle of what is visible.
-            _ => {
-                let steps: Vec<Step> =
-                    self.project(f, tile, extent, offset).iter().flat_map(|part| self.trace(part)).collect();
-                steps.get(steps.len() / 2).map(|s| (s.x / self.dx, s.y / self.dy))
-            }
-        };
-        let (Some(at), Some(text)) = (at, self.name(f)) else { return };
-        let watery = !matches!(f.str("class").unwrap_or_default(), "landform" | "glacier" | "wetland");
-        let peak = f.str("maki") == Some("mountain");
+    /// The name of a sea, a lake or a river, or of a landform (with a
+    /// summit mark for peaks).
+    fn nature_label(&mut self, cell: (i64, i64), text: String, watery: bool, peak: bool, rank: i64) {
         let fg = if watery { WATER_LABEL } else { LANDFORM_LABEL };
         let marker = peak.then_some((if self.options.unicode && self.braille() { '▲' } else { '^' }, LANDFORM_LABEL));
-        self.labels.push(Label { priority: (1, rank), text, at, marker, fg, bg: None, bold: false });
+        self.labels.push(Label { priority: (1, rank), text, at: cell, marker, fg, bg: None, bold: false });
     }
 
-    fn airport(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
-        let zoom = self.options.zoom;
-        if zoom < 9.0 {
-            return;
-        }
-        let Some(at) = self.point_cell(f, tile, extent, offset) else { return };
-        // The code from afar, the name from nearby.
-        let code = f.str("ref").filter(|_| zoom < 11.5).and_then(|r| self.clean(r, 6));
-        let Some(text) = code.or_else(|| self.name(f)) else { return };
-        let rank = f.number("sizerank").unwrap_or(16.0) as i64;
-        self.labels.push(Label {
-            priority: (2, rank),
-            text,
-            at,
-            marker: None,
-            fg: AIRPORT_LABEL,
-            bg: None,
-            bold: true,
-        });
-    }
-
-    fn transit_stop(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
-        let (min_zoom, fg, big) = match f.str("mode").unwrap_or_default() {
-            "rail" => (12.0, TRANSIT, true),
-            "metro_rail" | "light_rail" | "tram" | "monorail" | "funicular" | "ferry" => (14.5, TRANSIT, true),
-            "bus" => (17.0, BUS, false),
-            _ => return,
+    /// A station or a stop, from the zoom level of its kind.
+    fn stop_label(&mut self, f: &Feature, at: Sheet, kind: StopKind, rank: i64) {
+        let (min_zoom, fg, big) = match kind {
+            StopKind::Rail => (12.0, TRANSIT, true),
+            StopKind::Light => (14.5, TRANSIT, true),
+            StopKind::Bus => (17.0, BUS, false),
         };
-        if self.options.zoom < min_zoom || f.str("stop_type") == Some("entrance") {
+        if self.options.zoom < min_zoom {
             return;
         }
-        let Some(at) = self.point_cell(f, tile, extent, offset) else { return };
-        let Some(text) = self.name(f) else { return };
+        let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) else { return };
         let marker = match (self.options.unicode && self.braille(), big) {
             (true, true) => '▣',
             (true, false) => '▫',
             (false, _) => 'o',
         };
-        let rank = f.number("filterrank").unwrap_or(5.0) as i64;
         self.labels.push(Label {
-            priority: (if big { 3 } else { 5 }, rank),
+            priority: (if big { 3 } else { POINT_PRIORITY + 1 }, rank),
             text,
-            at,
+            at: cell,
             marker: Some((marker, fg)),
             fg,
             bg: None,
@@ -825,36 +1174,628 @@ impl Canvas<'_> {
         });
     }
 
-    fn poi(&mut self, f: &Feature, tile: TileId, extent: u32, offset: f64) {
-        // Mapbox ranks the points of interest of each tile from 0 (shown
-        // first) to 5, for an even density at every zoom level. Past the
-        // most detailed tiles, more ranks are shown.
-        let zoom = self.options.zoom;
-        let max_rank = match zoom {
-            z if z < 13.0 => return,
-            z if z < 16.0 => 1,
-            z if z < 17.0 => 2,
-            z if z < 18.0 => 3,
-            z if z < 19.0 => 4,
-            _ => 5,
-        };
-        let rank = f.number("filterrank").unwrap_or(5.0) as i64;
-        if rank > max_rank {
-            return;
-        }
-        let Some(at) = self.point_cell(f, tile, extent, offset) else { return };
-        let Some(text) = self.name(f) else { return };
-        let color = poi_color(f.str("class").unwrap_or_default());
+    /// A point of interest, in the color of its kind.
+    fn poi_label(&mut self, f: &Feature, at: Sheet, color: Rgb, rank: i64) {
+        let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) else { return };
         let marker = if self.options.unicode && self.braille() { '●' } else { '*' };
         self.labels.push(Label {
-            priority: (4, rank),
+            priority: (POINT_PRIORITY, rank),
             text,
-            at,
+            at: cell,
             marker: Some((marker, color)),
             fg: lighten(color, 0.4),
             bg: None,
             bold: false,
         });
+    }
+
+    // ----- Mapbox Streets v8 -----
+
+    fn mapbox_feature(&mut self, layer: &str, f: &Feature, at: Sheet) {
+        match (layer, f.kind) {
+            ("water", GeomType::Polygon) => self.area(f, at, Ground::Water),
+            ("landuse" | "landuse_overlay", GeomType::Polygon) => {
+                if let Some(ground) = landuse_ground(f.str("class").unwrap_or_default()) {
+                    self.area(f, at, ground);
+                }
+            }
+            ("building", GeomType::Polygon) => {
+                if self.detail >= 18.0 && f.str("underground") != Some("true") {
+                    self.area(f, at, Ground::Building);
+                }
+            }
+            ("admin", GeomType::Line) => {
+                // Borders at sea are not drawn, and of disputed borders only
+                // the version shown to all (or, as Mapbox does by default,
+                // the US one).
+                let worldview = f.str("worldview").unwrap_or("all");
+                if f.str("maritime") != Some("true") && (worldview == "all" || worldview.split(',').any(|w| w == "US"))
+                {
+                    self.boundary(f, at, f.number("admin_level").unwrap_or(0.0).clamp(0.0, 2.0) as u8);
+                }
+            }
+            ("waterway", GeomType::Line) => self.waterway(f, at, f.str("class").unwrap_or_default()),
+            ("road", GeomType::Line) => {
+                let Some(class) = road_class(f.str("class").unwrap_or_default()) else { return };
+                let tunnel = f.str("structure") == Some("tunnel");
+                let colors = shield_colors(
+                    f.str("shield").unwrap_or_default(),
+                    f.str("shield_text_color").unwrap_or_default(),
+                    class.0,
+                );
+                self.way(f, at, class, tunnel, f.str("ref").map(|r| (r, colors.0, colors.1)));
+            }
+            // At low zoom levels Mapbox gives the places of shields as points.
+            ("road", GeomType::Point) => {
+                let Some((id, _)) = road_class(f.str("class").unwrap_or_default()) else { return };
+                if id >= SECONDARY
+                    && let Some(text) = f.str("ref")
+                    && let Some(cell) = self.cell(f, at)
+                {
+                    let (bg, fg) = shield_colors(
+                        f.str("shield").unwrap_or_default(),
+                        f.str("shield_text_color").unwrap_or_default(),
+                        id,
+                    );
+                    self.sign(cell, text, bg, fg, id);
+                }
+            }
+            ("place_label", GeomType::Point) => {
+                let rank = f.number("symbolrank").unwrap_or(20.0) as i64;
+                let kind = match f.str("class").unwrap_or_default() {
+                    "country" => PlaceKind::Country,
+                    "state" => PlaceKind::Region,
+                    "settlement" => PlaceKind::Town { major: rank <= 13 },
+                    "settlement_subdivision" => PlaceKind::Quarter,
+                    _ => return,
+                };
+                if let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.place_label(cell, text, kind, rank);
+                }
+            }
+            ("natural_label", GeomType::Point | GeomType::Line) => {
+                let rank = f.number("filterrank").unwrap_or(5.0) as i64;
+                if rank > 3 && self.options.zoom < 15.0 {
+                    return;
+                }
+                // Rivers: the middle of what is visible.
+                let cell = if f.kind == GeomType::Point { self.cell(f, at) } else { self.middle(f, at) };
+                let (Some(cell), Some(text)) = (cell, self.name(f)) else { return };
+                let watery = !matches!(f.str("class").unwrap_or_default(), "landform" | "glacier" | "wetland");
+                self.nature_label(cell, text, watery, f.str("maki") == Some("mountain"), rank);
+            }
+            ("airport_label", GeomType::Point) => {
+                let zoom = self.options.zoom;
+                if zoom < 9.0 {
+                    return;
+                }
+                let Some(cell) = self.cell(f, at) else { return };
+                // The code from afar, the name from nearby.
+                let code = f.str("ref").filter(|_| zoom < 11.5).and_then(|r| self.clean(r, 6));
+                let Some(text) = code.or_else(|| self.name(f)) else { return };
+                let rank = f.number("sizerank").unwrap_or(16.0) as i64;
+                self.airport_label(cell, text, rank);
+            }
+            ("transit_stop_label", GeomType::Point) => {
+                let kind = match f.str("mode").unwrap_or_default() {
+                    "rail" => StopKind::Rail,
+                    "metro_rail" | "light_rail" | "tram" | "monorail" | "funicular" | "ferry" => StopKind::Light,
+                    "bus" => StopKind::Bus,
+                    _ => return,
+                };
+                if f.str("stop_type") != Some("entrance") {
+                    self.stop_label(f, at, kind, f.number("filterrank").unwrap_or(5.0) as i64);
+                }
+            }
+            ("poi_label", GeomType::Point) => {
+                // Mapbox ranks the points of interest of each tile from 0
+                // (shown first) to 5, for an even density at every zoom
+                // level. Past the most detailed tiles, more ranks are shown.
+                let max_rank = match self.options.zoom {
+                    z if z < 13.0 => return,
+                    z if z < 16.0 => 1,
+                    z if z < 17.0 => 2,
+                    z if z < 18.0 => 3,
+                    z if z < 19.0 => 4,
+                    _ => 5,
+                };
+                let rank = f.number("filterrank").unwrap_or(5.0) as i64;
+                if rank <= max_rank {
+                    self.poi_label(f, at, poi_color(f.str("class").unwrap_or_default()), rank);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ----- HERE Vector Tile API (OMV) -----
+
+    fn here_feature(&mut self, layer: &str, f: &Feature, at: Sheet) {
+        let kind = f.str("kind").unwrap_or_default();
+        let detail = f.str("kind_detail").unwrap_or_default();
+        // The zoom level HERE suggests showing a feature from.
+        let from = f.number("min_zoom").unwrap_or(0.0).clamp(0.0, MAX_TILE_NUMBER);
+        match (layer, f.kind) {
+            ("water", GeomType::Polygon) => {
+                if !matches!(kind, "playa" | "dry_lake") {
+                    self.area(f, at, Ground::Water);
+                }
+            }
+            // A line of the water layer is a stream too narrow for an area,
+            // or the course along which a river's name is written.
+            ("water", GeomType::Line) => {
+                if !f.flag("is_label") {
+                    self.waterway(f, at, kind);
+                } else if let (Some(cell), Some(text)) = (self.middle(f, at), self.name(f)) {
+                    self.nature_label(cell, text, true, false, from as i64);
+                }
+            }
+            ("water", GeomType::Point) => {
+                if let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f))
+                    && from <= self.options.zoom
+                {
+                    self.nature_label(cell, text, true, false, from as i64);
+                }
+            }
+            ("landuse", GeomType::Polygon) => {
+                let ground = match kind {
+                    "park" | "garden" | "playground" | "pitch" | "golf_course" | "cemetery" | "grass" | "meadow"
+                    | "village_green" | "recreation_ground" | "zoo" | "grassland" | "wetland" => Ground::Park,
+                    "forest" | "wood" | "natural_wood" | "scrub" | "woodland" => Ground::Wood,
+                    "beach" | "sand" => Ground::Sand,
+                    "glacier" => Ground::Ice,
+                    _ => return,
+                };
+                self.area(f, at, ground);
+            }
+            ("buildings", GeomType::Polygon) => {
+                if self.detail >= 18.0 {
+                    self.area(f, at, Ground::Building);
+                }
+            }
+            ("boundaries", GeomType::Line) => {
+                let level = match kind {
+                    "country" => 0,
+                    "region" | "macroregion" => 1,
+                    _ => 2,
+                };
+                self.boundary(f, at, level);
+            }
+            ("roads", GeomType::Line) => {
+                let link = f.flag("is_link");
+                let class = match (kind, detail) {
+                    ("highway", "motorway") if link => (MOTORWAY, 12.0),
+                    ("highway", "motorway") => (MOTORWAY, 0.0),
+                    ("highway", _) if link => (TRUNK, 12.0),
+                    ("highway", _) => (TRUNK, 8.0),
+                    ("major_road", "secondary") => (SECONDARY, if link { 14.0 } else { 13.0 }),
+                    ("major_road", "tertiary") => (TERTIARY, if link { 16.0 } else { 15.0 }),
+                    ("major_road", _) => (PRIMARY, if link { 13.0 } else { 10.0 }),
+                    ("minor_road", "service") => (SERVICE, 17.0),
+                    ("minor_road", _) => (STREET, 16.0),
+                    ("path", "pedestrian") => (STREET, 16.0),
+                    ("path", _) => (PATH, 17.0),
+                    ("rail", "rail") => (RAIL, 10.0),
+                    ("rail", _) => (RAIL, 13.0),
+                    ("ferry", _) => (FERRY, 8.0),
+                    _ => return,
+                };
+                // HERE gives a road's number, not the look of its sign.
+                let (bg, fg) =
+                    shield_colors(if f.str("network") == Some("e-road") { "green" } else { "" }, "", class.0);
+                let number = f.str("shield_text").or_else(|| f.str("ref"));
+                self.way(f, at, class, f.flag("is_tunnel"), number.map(|n| (n, bg, fg)));
+            }
+            ("places", GeomType::Point) => {
+                if from > self.options.zoom {
+                    return;
+                }
+                let population = f.number("population").unwrap_or(0.0);
+                let capital = f.flag("country_capital") || f.flag("region_capital");
+                let place = match (kind, detail) {
+                    ("country", _) => PlaceKind::Country,
+                    ("region", _) => PlaceKind::Region,
+                    ("locality", "city") => PlaceKind::Town { major: capital || population >= 100_000.0 },
+                    ("locality", _) => PlaceKind::Town { major: false },
+                    ("borough" | "neighbourhood" | "macrohood" | "microhood", _) => PlaceKind::Quarter,
+                    _ => return,
+                };
+                // Earlier zoom levels first, then the more populous.
+                let rank = from as i64 * 100 - (population.max(1.0).log10() * 10.0) as i64;
+                if let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.place_label(cell, text, place, rank);
+                }
+            }
+            ("pois", GeomType::Point) => {
+                let weight = if f.flag("has_national_importance") { 0 } else { here_poi_weight(kind) };
+                let quality = f.number("quality_score").unwrap_or(0.0).clamp(0.0, 9.0) as i64;
+                let rank = from as i64 * 100 + weight * 10 - quality;
+                if let Some(stop) = f.str("stop_type") {
+                    // One mark per stop: not its platforms and entrances.
+                    if !matches!(stop, "station" | "stop") {
+                        return;
+                    }
+                    let kind = if f.flag("is_train") {
+                        StopKind::Rail
+                    } else if f.flag("is_bus") && !f.flag("is_tram") && !f.flag("is_subway") {
+                        StopKind::Bus
+                    } else {
+                        StopKind::Light
+                    };
+                    self.stop_label(f, at, kind, rank);
+                } else if !matches!(kind, "traffic_signals" | "toll_booth" | "motorway_junction" | "address") {
+                    // Landmarks first; the rest as the view gets closer,
+                    // for a density like that of the other services.
+                    let max_weight = match self.options.zoom {
+                        z if z < 13.0 => return,
+                        z if z < 15.0 => 0,
+                        z if z < 16.0 => 1,
+                        z if z < 17.0 => 2,
+                        _ => 3,
+                    };
+                    if weight <= max_weight && from <= self.options.zoom {
+                        let color = poi_color(here_poi_class(f.str("pds_category").unwrap_or_default()));
+                        self.poi_label(f, at, color, rank);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ----- TomTom Orbis vector tiles -----
+
+    fn tomtom_feature(&mut self, layer: &str, f: &Feature, at: Sheet) {
+        let category = f.str("category").unwrap_or_default();
+        let sub = f.str("subcategory").unwrap_or_default();
+        // The zoom level TomTom suggests showing a feature from.
+        let from = f.number("display_class").unwrap_or(0.0).clamp(0.0, MAX_TILE_NUMBER);
+        match (layer, f.kind) {
+            ("water", GeomType::Polygon) => self.area(f, at, Ground::Water),
+            ("earth_cover", GeomType::Polygon) => {
+                if category == "woody" {
+                    self.area(f, at, Ground::Wood);
+                }
+            }
+            ("land_cover", GeomType::Polygon) => {
+                let tag = f.str("primary_tag").unwrap_or_default();
+                let ground = match category {
+                    "woodland" => Ground::Wood,
+                    "grassland" | "wetland" => Ground::Park,
+                    "ice" => Ground::Ice,
+                    "bareland" if sub == "sand" || tag.ends_with("beach") || tag.ends_with("sand") => Ground::Sand,
+                    "bareland" if tag.ends_with("glacier") => Ground::Ice,
+                    _ => return,
+                };
+                self.area(f, at, ground);
+            }
+            ("land_use", GeomType::Polygon) => {
+                let tag = f.str("primary_tag").unwrap_or_default();
+                if matches!(category, "pitch" | "cemetery" | "golf_course")
+                    || matches!(tag, "lsr:park" | "lsr:garden" | "lsr:playground" | "lsr:golf_course" | "lds:cemetery")
+                {
+                    self.area(f, at, Ground::Park);
+                }
+            }
+            ("buildings", GeomType::Polygon) => {
+                if self.detail >= 18.0 {
+                    self.area(f, at, Ground::Building);
+                }
+            }
+            ("water_lines", GeomType::Line) => self.waterway(f, at, category),
+            ("boundaries", GeomType::Line) => {
+                // Borders at sea are not drawn.
+                let level = match category {
+                    "maritime" => return,
+                    "country" => 0,
+                    "state" => 1,
+                    _ => 2,
+                };
+                self.boundary(f, at, level);
+            }
+            ("transit", GeomType::Line) => {
+                let class = match (category, sub) {
+                    ("railway", _) if f.flag("service") => (RAIL, 16.0),
+                    ("railway", "main") => (RAIL, 10.0),
+                    ("railway", _) => (RAIL, 13.0),
+                    ("ferry", _) => (FERRY, 8.0),
+                    _ => return,
+                };
+                self.way(f, at, class, f.flag("tunnel"), None);
+            }
+            ("roads", GeomType::Line) => {
+                // TomTom names the classes of roads as Mapbox does.
+                let class = match category {
+                    "bus" => (SERVICE, 17.0),
+                    other => match road_class(other) {
+                        Some(class) => class,
+                        None => return,
+                    },
+                };
+                let (bg, fg) = shield_colors(
+                    f.str("route_shield_icon").unwrap_or_default(),
+                    f.str("route_shield_text_color").unwrap_or_default(),
+                    class.0,
+                );
+                let number = f.str("route_shield_text").or_else(|| f.str("route_number"));
+                self.way(f, at, class, f.flag("tunnel"), number.map(|n| (n, bg, fg)));
+            }
+            ("places", GeomType::Point) => {
+                if from > self.options.zoom {
+                    return;
+                }
+                let place = match (category, sub) {
+                    ("country", _) => PlaceKind::Country,
+                    ("admin_division" | "state", _) => PlaceKind::Region,
+                    ("settlement", "city") => PlaceKind::Town { major: from <= 6.0 },
+                    ("settlement", _) => PlaceKind::Town { major: false },
+                    ("settlement_division", _) => PlaceKind::Quarter,
+                    _ => return,
+                };
+                if let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.place_label(cell, text, place, from as i64);
+                }
+            }
+            ("carto_labels", GeomType::Point) => {
+                if from > self.options.zoom {
+                    return;
+                }
+                let peak = f.number("elevation").is_some() || sub == "peak";
+                if let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.nature_label(cell, text, category == "water", peak, from as i64);
+                }
+            }
+            ("poi", GeomType::Point) => {
+                let priority = f.number("priority").unwrap_or(500.0).clamp(0.0, 999.0) as i64;
+                let rank = from as i64 * 1000 + priority;
+                let stop = matches!(
+                    category,
+                    "railway_station" | "public_transport_stop" | "public_transport_station" | "bus_station"
+                );
+                if stop {
+                    let kind = match f.str("modality").unwrap_or_default() {
+                        "rail" | "train" => StopKind::Rail,
+                        "bus" => StopKind::Bus,
+                        "" if category == "railway_station" => StopKind::Rail,
+                        "" if category == "bus_station" => StopKind::Bus,
+                        _ => StopKind::Light,
+                    };
+                    self.stop_label(f, at, kind, rank);
+                } else if self.options.zoom >= 13.0 && from <= self.options.zoom {
+                    let class = match f.str("group").unwrap_or_default() {
+                        "eat_and_drink" => "food_and_drink",
+                        "shopping" => "store_like",
+                        "lodging" => "lodging",
+                        "leisure" | "cultural" | "entertainment" => "arts_and_entertainment",
+                        "healthcare" => "medical",
+                        "education" => "education",
+                        "outdoor" | "protected" => "park_like",
+                        "sport" => "sport_and_leisure",
+                        "transport" | "automotive" => "motorist",
+                        "public" | "religion" => "public_facilities",
+                        "business" | "services" => "commercial_services",
+                        _ => "",
+                    };
+                    self.poi_label(f, at, poi_color(class), rank);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ----- Esri World Basemap v2 vector tiles -----
+
+    /// Esri's tiles tell the kinds of a layer apart with numbers
+    /// (`_symbol`, `_label_class`), whose meaning is that of the layers of
+    /// the styles Esri publishes for them ("Road/Minor", "City large
+    /// scale/town small"…).
+    fn esri_feature(&mut self, layer: &str, f: &Feature, at: Sheet) {
+        let number = |key: &str| f.number(key).map_or(-1, |n| n.clamp(-1.0, 9_999.0) as i64);
+        let (symbol, class) = (number("_symbol"), number("_label_class"));
+        // Tenths of the zoom level a label is suggested from.
+        let from = f.number("_minzoom").unwrap_or(0.0).clamp(0.0, 10.0 * MAX_TILE_NUMBER) / 10.0;
+        let shown = from <= self.options.zoom;
+        match (layer, f.kind) {
+            (
+                "Marine area"
+                | "Bathymetry"
+                | "Water area small scale"
+                | "Water area medium scale"
+                | "Water area large scale",
+                GeomType::Polygon,
+            ) => self.area(f, at, Ground::Water),
+            ("Water area", GeomType::Polygon) => match symbol {
+                // A playa is dry.
+                1 => {}
+                2 => self.area(f, at, Ground::Ice),
+                3 => self.area(f, at, Ground::Park),
+                _ => self.area(f, at, Ground::Water),
+            },
+            ("Vegetation small scale" | "Openspace or forest", GeomType::Polygon) => self.area(f, at, Ground::Wood),
+            (
+                "Park or farming"
+                | "Golf course"
+                | "Cemetery"
+                | "Zoo"
+                | "Admin0 forest or park"
+                | "Admin1 forest or park",
+                GeomType::Polygon,
+            ) => self.area(f, at, Ground::Park),
+            ("Beach", GeomType::Polygon) => self.area(f, at, Ground::Sand),
+            ("Building", GeomType::Polygon) => {
+                if self.detail >= 18.0 {
+                    self.area(f, at, Ground::Building);
+                }
+            }
+            ("Boundary line", GeomType::Line) => {
+                // Countries, their regions, and below; a disputed border
+                // is drawn as the border it would be.
+                let level = match symbol {
+                    0 | 6 => 0,
+                    1 | 7 => 1,
+                    2 | 8 => 2,
+                    _ => return,
+                };
+                self.boundary(f, at, level);
+            }
+            ("Water line small scale" | "Water line medium scale" | "Water line large scale", GeomType::Line) => {
+                self.waterway(f, at, "river");
+            }
+            // Wide rivers are areas at this scale: these are the others.
+            ("Water line", GeomType::Line) => self.waterway(f, at, "stream"),
+            ("Ferry", GeomType::Line) => self.way(f, at, (FERRY, 8.0), false, None),
+            ("Railroad", GeomType::Line) => self.way(f, at, (RAIL, 11.0), false, None),
+            ("Trail or path", GeomType::Line) => self.way(f, at, (PATH, 17.0), false, None),
+            ("Road" | "Road tunnel", GeomType::Line) => {
+                if let Some(class) = esri_road(symbol) {
+                    self.way(f, at, class, layer == "Road tunnel", None);
+                }
+            }
+            // The names of roads and their numbers are lines of their own.
+            ("Road/label", GeomType::Line) => match class {
+                0 | 1 => self.way_name(f, at, (MOTORWAY, 0.0)),
+                75 => self.way_name(f, at, (TRUNK, 8.0)),
+                2 | 3 => self.way_name(f, at, (PRIMARY, 10.0)),
+                4 => self.way_name(f, at, (SECONDARY, 13.0)),
+                5 | 6 => self.way_name(f, at, (STREET, 16.0)),
+                7..=74 => {
+                    let (shield, text_color) = ESRI_SHIELDS[((class - 7) / 2) as usize];
+                    let (bg, fg) = shield_colors(shield, text_color, PRIMARY);
+                    // A number is in `_name` alone, whatever the language.
+                    if let (Some(cell), Some(number)) = (self.middle(f, at), f.str("_name")) {
+                        self.sign(cell, number, bg, fg, PRIMARY);
+                    }
+                }
+                // Arrows of one-way streets.
+                _ => {}
+            },
+            ("Admin0 point", GeomType::Point) => {
+                if let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.place_label(cell, text, PlaceKind::Country, class);
+                }
+            }
+            ("Admin1 area/label", GeomType::Point) => {
+                if let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.place_label(cell, text, PlaceKind::Region, class);
+                }
+            }
+            // From afar: the largest towns and the capitals have the
+            // lowest numbers.
+            ("City small scale", GeomType::Point) => {
+                if shown && let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.place_label(cell, text, PlaceKind::Town { major: (0..=6).contains(&symbol) }, symbol.max(0));
+                }
+            }
+            // From nearby: six sizes, from the largest city to the smallest town.
+            ("City large scale", GeomType::Point) => {
+                if shown && let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    let rank = class.max(0) * 1_000 + (from * 10.0) as i64;
+                    self.place_label(cell, text, PlaceKind::Town { major: (0..=1).contains(&class) }, rank);
+                }
+            }
+            ("Neighborhood", GeomType::Point) => {
+                if shown && let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f)) {
+                    self.place_label(cell, text, PlaceKind::Quarter, (from * 10.0) as i64);
+                }
+            }
+            (
+                "Marine waterbody/label"
+                | "Marine area/label"
+                | "Ocean area/label"
+                | "Water area small scale/label"
+                | "Water area medium scale/label"
+                | "Water area large scale/label"
+                | "Water area/label"
+                | "Water line medium scale/label"
+                | "Water line large scale/label"
+                | "Water line/label"
+                | "Landform/label"
+                | "Admin0 forest or park/label"
+                | "Admin1 forest or park/label",
+                GeomType::Point | GeomType::Line,
+            ) => {
+                if !shown {
+                    return;
+                }
+                let cell = if f.kind == GeomType::Point { self.cell(f, at) } else { self.middle(f, at) };
+                let watery =
+                    !matches!(layer, "Landform/label" | "Admin0 forest or park/label" | "Admin1 forest or park/label");
+                // Seas before rivers before streams.
+                let rank = match layer {
+                    "Water line/label" => 60,
+                    "Water area/label" | "Water line large scale/label" => 40,
+                    _ => 20,
+                } + class.clamp(0, 19);
+                if let (Some(cell), Some(text)) = (cell, self.name(f)) {
+                    self.nature_label(cell, text, watery, false, rank);
+                }
+            }
+            ("Airport/label", GeomType::Point) => {
+                if self.options.zoom >= 9.0
+                    && let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f))
+                {
+                    self.airport_label(cell, text, (from * 10.0) as i64);
+                }
+            }
+            ("Point of interest", GeomType::Point) => {
+                let rank = (from * 10.0) as i64;
+                match (symbol, class) {
+                    (3, _) => self.stop_label(f, at, StopKind::Rail, rank),
+                    (2, _) => self.stop_label(f, at, StopKind::Bus, rank),
+                    (_, 1) if shown && self.options.zoom >= 13.0 => self.poi_label(f, at, poi_color("park_like"), rank),
+                    _ if shown && self.options.zoom >= 13.0 => self.poi_label(f, at, poi_color(""), rank),
+                    _ => {}
+                }
+            }
+            ("Transportation place", GeomType::Point) => {
+                let rank = (from * 10.0) as i64;
+                match symbol {
+                    // Airports and their terminals.
+                    0 | 1 => {
+                        if shown
+                            && self.options.zoom >= 9.0
+                            && let (Some(cell), Some(text)) = (self.cell(f, at), self.name(f))
+                        {
+                            self.airport_label(cell, text, rank);
+                        }
+                    }
+                    24 | 29 => self.stop_label(f, at, StopKind::Rail, rank),
+                    // Ferry terminals, light rail, local transit, metro, water transit.
+                    9 | 13 | 14 | 16 | 33 => self.stop_label(f, at, StopKind::Light, rank),
+                    6 => self.stop_label(f, at, StopKind::Bus, rank),
+                    // Bridges, exits, car parks, tollbooths, tunnels: not named.
+                    5 | 12 | 20 | 28 | 32 => {}
+                    _ if shown && self.options.zoom >= 13.0 => self.poi_label(f, at, poi_color("motorist"), rank),
+                    _ => {}
+                }
+            }
+            (_, GeomType::Point) => {
+                // The places of a kind, and the names of areas of a kind.
+                let class = match layer {
+                    "Food and Drink place" => "food_and_drink",
+                    "Shop or Service place" => "store_like",
+                    "Lodging place" => "lodging",
+                    "Arts and Entertainment place" => "arts_and_entertainment",
+                    "Education place" | "Education/label" => "education",
+                    "Medical place" | "Medical/label" => "medical",
+                    "Sport place" | "Golf course/label" => "sport_and_leisure",
+                    "Outdoors place"
+                    | "Park or farming/label"
+                    | "Openspace or forest/label"
+                    | "Zoo/label"
+                    | "Beach/label" => "park_like",
+                    "Government or Public Facility place" => "public_facilities",
+                    "Religion place" | "Cemetery/label" => "religion",
+                    "Landmark place" => "landmark",
+                    _ => return,
+                };
+                if shown && self.options.zoom >= 13.0 {
+                    let priority = f.number("SelectionPriority").unwrap_or(500.0).clamp(0.0, 999.0) as i64;
+                    self.poi_label(f, at, poi_color(class), (from * 10.0) as i64 * 1_000 + priority);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn overlay_line(&mut self, line: &OverlayLine<'_>) {
@@ -1125,10 +2066,11 @@ impl Placer {
         self.texts.push(Text { col: col as u16, row: row as u16, text: text.to_owned(), fg, bg, bold });
     }
 
-    /// Places a label of a point: beside its marker, or centered.
-    fn point(&mut self, label: &Label) {
+    /// Places a label of a point: beside its marker, or centered. Returns
+    /// whether there was room for it.
+    fn point(&mut self, label: &Label) -> bool {
         if self.placed.contains(&label.text) {
-            return;
+            return false;
         }
         let width = label.text.width() as i64;
         let (col, row) = label.at;
@@ -1148,8 +2090,9 @@ impl Placer {
                 self.write(row, m, &ch.to_string(), color, None, true);
             }
             self.placed.insert(label.text.clone());
-            return;
+            return true;
         }
+        false
     }
 
     /// Writes a road's name along the road: on a level stretch, or
@@ -1299,22 +2242,7 @@ pub fn render(
         t,
         options,
     };
-    // Areas, lines, then labels.
-    const ORDER: [&str; 12] = [
-        "landuse",
-        "landuse_overlay",
-        "building",
-        "water",
-        "admin",
-        "waterway",
-        "road",
-        "place_label",
-        "natural_label",
-        "airport_label",
-        "transit_stop_label",
-        "poi_label",
-    ];
-    for name in ORDER {
+    for name in options.schema.layers().iter().copied() {
         for (id, tile) in tiles {
             let center = (id.x as f64 + 0.5) / (1u64 << id.z) as f64;
             let offset = t.wrap_offset(center);
@@ -1328,19 +2256,38 @@ pub fn render(
     }
     let cells = canvas.compose();
 
-    // Labels: places, waters, shields, stations and points of interest,
-    // most important first and nearest the center first, then street names.
+    // Labels, most important first and nearest the center first: places,
+    // waters, shields and stations; as many points of interest as leave
+    // room for the names of streets; those names; then the other points of
+    // interest, where room is left.
     let mut placer =
         Placer { cols: c, rows: r, taken: vec![false; cols * rows], placed: HashSet::new(), texts: Vec::new() };
     let center = (c / 2, r / 2);
     canvas.labels.sort_by_key(|l| (l.priority, (l.at.0 - center.0).abs() + 2 * (l.at.1 - center.1).abs(), l.at));
+    let mut first_points = (cols * rows / CELLS_PER_POINT).max(2);
+    let mut shields = (cols * rows / CELLS_PER_SHIELD).max(2);
+    let mut later = Vec::new();
     for label in &canvas.labels {
-        placer.point(label);
+        if label.bg.is_some() {
+            // Road numbers: no more than keep the map legible.
+            if shields > 0 && placer.point(label) {
+                shields -= 1;
+            }
+        } else if label.priority.0 < POINT_PRIORITY {
+            placer.point(label);
+        } else if first_points == 0 {
+            later.push(label);
+        } else if placer.point(label) {
+            first_points -= 1;
+        }
     }
     let mut roads: Vec<(&String, &NamedRoad)> = canvas.roads.iter().collect();
     roads.sort_by_key(|(name, road)| (std::cmp::Reverse((road.class, road.cells.len())), *name));
     for (name, road) in roads {
         placer.road(name, road);
+    }
+    for label in later {
+        placer.point(label);
     }
     TextMap { cols, rows, cells, texts: placer.texts }
 }
@@ -1357,9 +2304,10 @@ mod tests {
         let tile_id = TileId { z: 15, x: 16_384, y: 16_384 };
         let view = Viewport::new(center(), 16.0);
         let t = view.transform(RasterSpec { width: 40, height: 20, scale: 1.0 });
-        let decoded = Arc::new(crate::map::mvt::decode(&data, &crate::map::tiles::VectorSource::LAYERS).unwrap());
+        let decoded = Arc::new(crate::map::mvt::decode(&data, Schema::MapboxStreets.layers()).unwrap());
         // Filter as at street level, where paths and minor POIs are shown.
-        let options = Options { zoom: 18.0, name_key: "name_en", unicode: true, charset, palette };
+        let options =
+            Options { schema: Schema::MapboxStreets, zoom: 18.0, name_key: "name_en", unicode: true, charset, palette };
         render(&[(tile_id, decoded)], &t, 40, 10, &options, overlay)
     }
 
@@ -1545,6 +2493,266 @@ mod tests {
         // Wide characters take two columns each: the name is centered on six.
         let name = map.texts.iter().find(|t| t.text == "東京都").expect("city");
         assert_eq!((name.col, name.row), (17, 8));
+    }
+
+    /// A braille map in color of a tile of another service, at a display
+    /// zoom, with names in French.
+    fn setup_schema(schema: Schema, data: Vec<u8>, zoom: f64) -> TextMap {
+        let tile_id = TileId { z: 15, x: 16_384, y: 16_384 };
+        let t = Viewport::new(center(), 16.0).transform(RasterSpec { width: 40, height: 20, scale: 1.0 });
+        let decoded = Arc::new(crate::map::mvt::decode(&data, schema.layers()).unwrap());
+        let name_key = schema.name_key("fr-FR");
+        let options = Options {
+            schema,
+            zoom,
+            name_key: &name_key,
+            unicode: true,
+            charset: Charset::Braille,
+            palette: Some(&Palette::TRUECOLOR),
+        };
+        render(&[(tile_id, decoded)], &t, 40, 10, &options, &[])
+    }
+
+    fn found<'a>(map: &'a TextMap, text: &str) -> Option<&'a Text> {
+        map.texts.iter().find(|t| t.text == text)
+    }
+
+    /// A road across row 6, a sea in the top-left corner and points.
+    fn line_and_sea() -> (Vec<u8>, Vec<u8>) {
+        let (x0, y) = at(2, 6);
+        let (x1, _) = at(38, 6);
+        let road = feature(2, &[0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5], &[9, zz(x0), zz(y), 10, zz(x1 - x0), 0]);
+        let sea = feature(3, &[0, 0], &[9, zz(8), zz(8), 26, zz(48), 0, 0, zz(48), zz(-48), 0, 15]);
+        (road, sea)
+    }
+
+    fn point(col: i32, row: i32, tags: &[u32]) -> Vec<u8> {
+        let (x, y) = at(col, row);
+        feature(1, tags, &[9, zz(x), zz(y)])
+    }
+
+    #[test]
+    fn here_tiles_are_read_in_their_own_words() {
+        let (road, sea) = line_and_sea();
+        let data = tile(&[
+            layer(
+                "roads",
+                &["kind", "kind_detail", "name", "name:fr", "shield_text", "network"],
+                &["major_road", "secondary", "Example Road", "Cours Essai", "D 10", "FR:D-road"],
+                &[road],
+            ),
+            // HERE writes the names of seas on two lines.
+            layer(
+                "water",
+                &["kind", "name", "min_zoom"],
+                &["sea", "Golfe de\nl'Essai", "#5"],
+                &[sea, point(20, 1, &[0, 0, 1, 1, 2, 2])],
+            ),
+            layer(
+                "places",
+                &["kind", "kind_detail", "name", "population", "min_zoom"],
+                &["locality", "city", "Essaiville", "#250000", "#4", "hamlet", "Hameau Loin", "#17"],
+                &[point(20, 3, &[0, 0, 1, 1, 2, 2, 3, 3, 4, 4]), point(32, 3, &[0, 0, 1, 5, 2, 6, 4, 7])],
+            ),
+            layer(
+                "pois",
+                &["kind", "pds_category", "name", "min_zoom", "quality_score", "stop_type", "is_train"],
+                &[
+                    "hospital",
+                    "800-8000-0159",
+                    "Hôpital Essai",
+                    "#14",
+                    "#5",
+                    "historical",
+                    "300-3000-0025",
+                    "Buste Essai",
+                    "station",
+                    "400-4100-0035",
+                    "Gare Essai",
+                    "#1",
+                    "platform",
+                    "Quai 1",
+                ],
+                &[
+                    point(10, 8, &[0, 0, 1, 1, 2, 2, 3, 3, 4, 4]),
+                    point(26, 8, &[0, 5, 1, 6, 2, 7, 3, 3, 4, 4]),
+                    point(1, 4, &[0, 8, 1, 9, 2, 10, 3, 3, 5, 8, 6, 11]),
+                    point(30, 4, &[0, 8, 1, 9, 2, 13, 5, 12, 6, 11]),
+                ],
+            ),
+        ]);
+        let p = &Palette::TRUECOLOR;
+        let map = setup_schema(Schema::HereOmv, data.clone(), 14.0);
+        // The road: a line of its class, its number on a shield, its name
+        // in the language asked for.
+        assert_eq!(map.get(4, 6).unwrap().fg, LINE_COLORS[SECONDARY as usize]);
+        assert!(found(&map, "D 10").is_some_and(|t| t.row == 6 && t.bg.is_some()), "{:#?}", map.text());
+        assert!(map.text()[6].contains("Cours Essai"), "{:#?}", map.text());
+        // The sea, and its name on one line.
+        assert_eq!(map.get(3, 1).unwrap().bg, Some(p.ground(Ground::Water)));
+        assert_eq!(found(&map, "Golfe de l'Essai").map(|t| t.fg), Some(WATER_LABEL));
+        // A large town in bold; the hamlet HERE keeps for closer views is not shown.
+        assert_eq!(found(&map, "Essaiville").map(|t| (t.fg, t.bold)), Some((PLACE, true)));
+        assert!(found(&map, "Hameau Loin").is_none());
+        // From afar the landmarks only; the station, not its platforms.
+        assert_eq!(found(&map, "Hôpital Essai").map(|t| t.fg), Some(lighten(poi_color("medical"), 0.4)));
+        assert!(found(&map, "Buste Essai").is_none());
+        assert_eq!(found(&map, "Gare Essai").map(|t| t.fg), Some(TRANSIT));
+        assert!(found(&map, "Quai 1").is_none());
+        // Closer, the rest.
+        let near = setup_schema(Schema::HereOmv, data, 16.0);
+        assert!(found(&near, "Buste Essai").is_some(), "{:#?}", near.text());
+    }
+
+    #[test]
+    fn tomtom_tiles_are_read_in_their_own_words() {
+        let (road, sea) = line_and_sea();
+        let border = feature(2, &[0, 0], &[9, zz(8), zz(152), 10, zz(300), 0]);
+        let at_sea = feature(2, &[0, 1], &[9, zz(8), zz(136), 10, zz(300), 0]);
+        let data = tile(&[
+            layer(
+                "roads",
+                &["category", "name", "name_fr", "route_shield_text", "route_shield_icon", "route_shield_text_color"],
+                &["secondary", "Example Road", "Cours Essai", "D 10", "rectangle-yellow2-black-4", "black"],
+                &[road],
+            ),
+            layer("water", &["display_class"], &["#3"], &[sea]),
+            layer("boundaries", &["category"], &["country", "maritime"], &[border, at_sea]),
+            layer(
+                "places",
+                &["category", "subcategory", "name", "display_class"],
+                &["settlement", "city", "Essaiville", "#4", "hamlet", "Hameau Loin", "#17"],
+                &[point(20, 3, &[0, 0, 1, 1, 2, 2, 3, 3]), point(32, 3, &[0, 0, 1, 4, 2, 5, 3, 6])],
+            ),
+            layer(
+                "carto_labels",
+                &["category", "subcategory", "name", "display_class"],
+                &["water", "bay", "Golfe de l'Essai", "#5"],
+                &[point(20, 1, &[0, 0, 1, 1, 2, 2, 3, 3])],
+            ),
+            layer(
+                "poi",
+                &["category", "group", "name", "display_class", "priority", "modality"],
+                &["hospital", "healthcare", "Hôpital Essai", "#13", "#5", "railway_station", "transport", "Gare Essai"],
+                &[point(10, 8, &[0, 0, 1, 1, 2, 2, 3, 3, 4, 4]), point(1, 4, &[0, 5, 1, 6, 2, 7, 3, 3, 4, 4])],
+            ),
+        ]);
+        let p = &Palette::TRUECOLOR;
+        let map = setup_schema(Schema::TomTomOrbis, data, 14.0);
+        assert_eq!(map.get(4, 6).unwrap().fg, LINE_COLORS[SECONDARY as usize]);
+        // The shield has the colors TomTom describes: black on yellow.
+        let shield = found(&map, "D 10").expect("shield");
+        assert_eq!((shield.row, shield.bg, shield.fg), (6, Some([244, 202, 64]), [16, 16, 20]));
+        assert!(map.text()[6].contains("Cours Essai"), "{:#?}", map.text());
+        assert_eq!(map.get(3, 1).unwrap().bg, Some(p.ground(Ground::Water)));
+        assert_eq!(found(&map, "Golfe de l'Essai").map(|t| t.fg), Some(WATER_LABEL));
+        // The border of a country is drawn (row 9); a border at sea is not
+        // (row 8 keeps only the hospital's name).
+        assert_eq!(map.get(4, 9).unwrap().fg, LINE_COLORS[BORDER as usize]);
+        assert_eq!(map.get(4, 8).unwrap().ch, ' ');
+        assert_eq!(found(&map, "Essaiville").map(|t| (t.fg, t.bold)), Some((PLACE, true)));
+        assert!(found(&map, "Hameau Loin").is_none());
+        assert_eq!(found(&map, "Hôpital Essai").map(|t| t.fg), Some(lighten(poi_color("medical"), 0.4)));
+        // A railway station without its kind of transport is a rail stop.
+        assert_eq!(found(&map, "Gare Essai").map(|t| t.fg), Some(TRANSIT));
+    }
+
+    #[test]
+    fn esri_tiles_are_read_in_their_own_words() {
+        let (road, sea) = line_and_sea();
+        let (x0, y) = at(2, 6);
+        let (x1, _) = at(38, 6);
+        // Esri gives the names and numbers of roads as lines of their own.
+        let name_line = feature(2, &[0, 0, 1, 1, 2, 2], &[9, zz(x0), zz(y), 10, zz(x1 - x0), 0]);
+        let number_line = feature(2, &[0, 3, 2, 4], &[9, zz(x0), zz(y), 10, zz(x1 - x0), 0]);
+        let border = feature(2, &[0, 0], &[9, zz(8), zz(152), 10, zz(300), 0]);
+        let data = tile(&[
+            layer("Water area large scale", &[], &[], &[sea]),
+            layer("Road", &["_symbol"], &["#5"], &[road]),
+            layer(
+                "Road/label",
+                &["_label_class", "_name_fr", "_name"],
+                &["#4", "Cours Essai", "Example Road", "#7", "D 10"],
+                &[name_line, number_line],
+            ),
+            layer("Boundary line", &["_symbol"], &["#0"], &[border]),
+            layer(
+                "Water area/label",
+                &["_label_class", "_name", "_minzoom"],
+                &["#0", "Golfe de l'Essai", "#50"],
+                &[point(20, 1, &[0, 0, 1, 1, 2, 2])],
+            ),
+            layer(
+                "City large scale",
+                &["_label_class", "_name_fr", "_minzoom", "_name"],
+                &["#0", "Essaiville", "#40", "#5", "Hameau Loin", "#170"],
+                &[point(20, 3, &[0, 0, 1, 1, 2, 2]), point(32, 3, &[0, 3, 3, 4, 2, 5])],
+            ),
+            // An empty name in the language asked for gives way to the next.
+            layer(
+                "Medical place",
+                &["_name_fr", "_name", "_minzoom"],
+                &["", "Hôpital Essai", "#130"],
+                &[point(10, 8, &[0, 0, 1, 1, 2, 2])],
+            ),
+            layer(
+                "Transportation place",
+                &["_symbol", "_name", "_minzoom"],
+                &["#24", "Gare Essai", "#140", "#20", "Parking Essai"],
+                &[point(1, 4, &[0, 0, 1, 1, 2, 2]), point(30, 4, &[0, 3, 1, 4, 2, 2])],
+            ),
+        ]);
+        let p = &Palette::TRUECOLOR;
+        let map = setup_schema(Schema::EsriBasemap, data.clone(), 14.0);
+        // The road, its number on a blue shield, its name in the language
+        // asked for.
+        assert_eq!(map.get(4, 6).unwrap().fg, LINE_COLORS[SECONDARY as usize]);
+        let shield = found(&map, "D 10").expect("shield");
+        assert_eq!((shield.row, shield.bg.is_some()), (6, true));
+        assert!(map.text()[6].contains("Cours Essai") && !map.text()[6].contains("Example Road"), "{:#?}", map.text());
+        assert_eq!(map.get(3, 1).unwrap().bg, Some(p.ground(Ground::Water)));
+        assert_eq!(found(&map, "Golfe de l'Essai").map(|t| t.fg), Some(WATER_LABEL));
+        assert_eq!(map.get(4, 9).unwrap().fg, LINE_COLORS[BORDER as usize]);
+        // The largest towns in bold; the hamlet Esri keeps for closer views
+        // is not shown.
+        assert_eq!(found(&map, "Essaiville").map(|t| (t.fg, t.bold)), Some((PLACE, true)));
+        assert!(found(&map, "Hameau Loin").is_none());
+        assert_eq!(found(&map, "Hôpital Essai").map(|t| t.fg), Some(lighten(poi_color("medical"), 0.4)));
+        assert_eq!(found(&map, "Gare Essai").map(|t| t.fg), Some(TRANSIT));
+        // Car parks are not named.
+        assert!(found(&map, "Parking Essai").is_none());
+        // Its names of languages are its own.
+        assert_eq!(Schema::EsriBasemap.name_key("pt-BR"), "_name_pt_b");
+        assert_eq!(Schema::EsriBasemap.name_key("zh-TW"), "_name_zh_t");
+        assert_eq!(Schema::EsriBasemap.name_key("nb_NO"), "_name_no");
+        assert_eq!(Schema::EsriBasemap.name_key("fr-FR"), "_name_fr");
+    }
+
+    #[test]
+    fn points_of_interest_leave_room_for_street_names() {
+        // Places all along a street: the first ones are named (those
+        // nearest the center), then the street, then the others where room
+        // is left. Named all at once, they would leave none for the street.
+        let (x0, y) = at(0, 5);
+        let (x1, _) = at(39, 5);
+        let street = feature(2, &[0, 0, 1, 1], &[9, zz(x0), zz(y), 10, zz(x1 - x0), 0]);
+        let places: Vec<Vec<u8>> = (0..8).map(|i| point(i * 5, 5, &[0, 0, 1, 1 + i as u32, 2, 9])).collect();
+        let data = tile(&[
+            layer("road", &["class", "name"], &["street", "Rue Essai"], &[street]),
+            layer(
+                "poi_label",
+                &["class", "name", "filterrank"],
+                &["food_and_drink", "A1", "B2", "C3", "D4", "E5", "F6", "G7", "H8", "#1"],
+                &places,
+            ),
+        ]);
+        let map = setup_with(data, Charset::Braille, Some(&Palette::TRUECOLOR), &[]);
+        let text = map.text();
+        assert!(text[5].contains("Rue Essai"), "{text:#?}");
+        assert!(found(&map, "D4").is_some() && found(&map, "E5").is_some(), "{text:#?}");
+        let named =
+            ["A1", "B2", "C3", "D4", "E5", "F6", "G7", "H8"].iter().filter(|n| found(&map, n).is_some()).count();
+        assert!((3..8).contains(&named), "{named} named: {text:#?}");
     }
 
     #[test]

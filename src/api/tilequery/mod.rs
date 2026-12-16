@@ -2,6 +2,7 @@
 //! Mapbox Tilequery API: map features and terrain around a point.
 
 use crate::api::mapbox::{ApiError, MapboxClient};
+use crate::api::nearby::{Elevation, Surroundings};
 use crate::utils::LatLon;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -23,16 +24,6 @@ pub struct NearbyFeature {
     /// Distance from the queried point in meters (0 inside polygons).
     pub distance_m: f64,
     pub properties: Map<String, Value>,
-}
-
-/// What the point-information panel shows about the surroundings.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Surroundings {
-    /// Contour band containing the point: the elevation is at least this
-    /// value and below the next contour (10 m interval).
-    pub elevation_band_m: Option<(i64, i64)>,
-    /// Human-readable descriptions with distances, nearest first.
-    pub features: Vec<(String, f64)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,7 +131,9 @@ pub fn summarize(features: &[NearbyFeature]) -> Surroundings {
         }
     }
     lines.sort_by(|a, b| a.1.total_cmp(&b.1));
-    Surroundings { elevation_band_m: elevation.map(|e| (e, e + 10)), features: lines }
+    // The contour band containing the point: the elevation is at least
+    // its value and below the next contour (10 m interval).
+    Surroundings { elevation: elevation.map(|e| Elevation::Band(e, e + 10)), features: Some(lines) }
 }
 
 #[cfg(test)]
@@ -154,20 +147,21 @@ mod tests {
         assert_eq!(features.len(), 16);
         assert_eq!(features[0].layer, "landuse");
         let s = summarize(&features);
-        assert_eq!(s.elevation_band_m, Some((10, 20)));
-        let lines: Vec<&str> = s.features.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(s.elevation, Some(Elevation::Band(10, 20)));
+        let features = s.features.unwrap();
+        let lines: Vec<&str> = features.iter().map(|(l, _)| l.as_str()).collect();
         assert!(lines.contains(&"Land use: commercial area"), "{lines:?}");
         assert!(lines.contains(&"Building, 8 m high"), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("Road: Pl. Rohan")), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("Place: Direction générale")), "{lines:?}");
         // Sorted by distance and without duplicates.
-        assert!(s.features.windows(2).all(|w| w[0].1 <= w[1].1));
+        assert!(features.windows(2).all(|w| w[0].1 <= w[1].1));
     }
 
     #[test]
     fn features_without_metadata_are_ignored() {
         let raw: RawCollection = serde_json::from_str(r#"{"features":[{"properties":{"name":"x"}}]}"#).unwrap();
         assert!(convert(raw).is_empty());
-        assert_eq!(summarize(&[]), Surroundings::default());
+        assert_eq!(summarize(&[]), Surroundings { features: Some(Vec::new()), ..Surroundings::default() });
     }
 }

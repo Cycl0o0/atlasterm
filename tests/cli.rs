@@ -146,3 +146,110 @@ fn skill_and_option_checks() {
         .code(2)
         .stderr(predicate::str::contains("--zoom applies to the interactive map"));
 }
+
+/// Keys of the right form that belong to nobody.
+const HERE_KEY: &str = "Zx3kQ9-a_bCdEfGhIjKlMnOpQrStUvWxYz012345678";
+const TOMTOM_KEY: &str = "AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+const ESRI_KEY: &str = "NotAKeyxy0Zw9-v_u8.Tt7Ss6Rr5Qq4Pp3Oo2Nn1Mm0LlKkJjIiHhGgFfEeDdCcBbAa";
+
+#[test]
+fn the_map_service_is_chosen_with_its_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("here.api"), format!("# my key\n{HERE_KEY}\n")).unwrap();
+    // HERE's categories come with the program: no request is made.
+    atlasterm(dir.path())
+        .args(["--service", "here", "categories"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("100-1100"))
+        .stdout(predicate::str::contains("Coffee-Tea"))
+        .stderr(predicate::str::is_empty());
+    // Mapbox is configured but only HERE has credentials: HERE is used,
+    // and that is said, never with the key.
+    atlasterm(dir.path())
+        .args(["categories", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"id\": \"100-1100\""))
+        .stderr(predicate::str::contains("No Mapbox token file found: using HERE for this session"))
+        .stderr(predicate::str::contains(HERE_KEY).not());
+    // A service asked for by name is not replaced by another.
+    atlasterm(dir.path())
+        .args(["--service", "mapbox", "categories"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no Mapbox token file found"))
+        .stderr(predicate::str::contains("--service or map.service"));
+    atlasterm(dir.path())
+        .args(["--service", "tomtom", "categories"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no TomTom key file found"))
+        .stderr(predicate::str::contains("tomtom.api"));
+    // TomTom's kinds of places, with the key file named on the command line.
+    let key = dir.path().join("elsewhere.key");
+    std::fs::write(&key, TOMTOM_KEY).unwrap();
+    atlasterm(dir.path())
+        .args(["--service", "tomtom", "--tomtom-key-file"])
+        .arg(&key)
+        .args(["categories"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("pharmacy"));
+    atlasterm(dir.path())
+        .args(["--service", "tomtom", "--tomtom-key-file", "missing.key", "categories"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no TomTom key file found (looked in: missing.key)"));
+    // The service's name, a key of the wrong form, a style of another
+    // service: each is refused with its reason.
+    atlasterm(dir.path())
+        .args(["--service", "google", "categories"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("mapbox, here, tomtom or esri"));
+    std::fs::write(dir.path().join("tomtom.api"), "your_tomtom_api_key\n").unwrap();
+    atlasterm(dir.path())
+        .args(["--service", "tomtom", "categories"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("example placeholder"));
+    atlasterm(dir.path())
+        .args(["--service", "here", "--style", "mapbox/dark-v11"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("invalid HERE style"));
+    // Esri's categories come with the program too, by their English names.
+    atlasterm(dir.path())
+        .args(["--service", "esri", "categories"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no Esri key file found"))
+        .stderr(predicate::str::contains("arcgis.api"));
+    let esri_key = dir.path().join("arcgis.key");
+    std::fs::write(&esri_key, format!("{ESRI_KEY}\n")).unwrap();
+    atlasterm(dir.path())
+        .args(["--service", "arcgis", "--esri-key-file"])
+        .arg(&esri_key)
+        .args(["categories", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"id\": \"Coffee Shop\""))
+        .stderr(predicate::str::contains(ESRI_KEY).not());
+    atlasterm(dir.path())
+        .args(["--service", "esri", "--esri-key-file"])
+        .arg(&esri_key)
+        .args(["--style", "here/explore.day"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("invalid Esri style"));
+    // Routes between coordinates need no credentials; the service that
+    // plans them is not reached in this test: only the mode is checked.
+    atlasterm(dir.path())
+        .args(["--service", "tomtom", "--tomtom-key-file"])
+        .arg(&key)
+        .args(["route", "44.8378,-0.5792", "44.8259,-0.5566", "--mode", "driving-traffic"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("live traffic needs the routing of Mapbox, HERE or Esri"));
+}

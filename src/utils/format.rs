@@ -85,7 +85,7 @@ pub fn duration(seconds: f64) -> String {
     if total < 60 {
         return format!("{total} s");
     }
-    let minutes = (total + 30) / 60;
+    let minutes = total.saturating_add(30) / 60;
     if minutes < 60 {
         return format!("{minutes} min");
     }

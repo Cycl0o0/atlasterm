@@ -21,6 +21,9 @@ include = [
     "/README.md",
     "/CHANGELOG.md",
     "/mapbox.api.example",
+    "/here.api.example",
+    "/tomtom.api.example",
+    "/arcgis.api.example",
 ]
 
 [[bin]]
@@ -85,14 +88,17 @@ copyright = "2026, Cycl0o0"
 license-file = ["LICENSE", "4"]
 extended-description = """\
 AtlasTerm is a terminal-based interactive mapping and navigation application. \
-It renders Mapbox raster tiles in the terminal, and provides geocoding, \
-reverse geocoding, business discovery, routing and GPS (gpsd, NMEA, GeoClue) support."""
+It renders maps from Mapbox, HERE, TomTom or Esri in the terminal, and provides geocoding, \
+reverse geocoding, business discovery, routing, navigation and GPS (gpsd, NMEA, GeoClue) support."""
 section = "utils"
 priority = "optional"
 assets = [
     ["target/release/atlasterm", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/atlasterm/README.md", "644"],
     ["mapbox.api.example", "usr/share/doc/atlasterm/mapbox.api.example", "644"],
+    ["here.api.example", "usr/share/doc/atlasterm/here.api.example", "644"],
+    ["tomtom.api.example", "usr/share/doc/atlasterm/tomtom.api.example", "644"],
+    ["arcgis.api.example", "usr/share/doc/atlasterm/arcgis.api.example", "644"],
     ["packaging/linux/atlasterm.desktop", "usr/share/applications/atlasterm.desktop", "644"],
     ["packaging/linux/geoclue-atlasterm.conf", "usr/share/doc/atlasterm/geoclue-atlasterm.conf", "644"],
     ["skills/atlasterm/SKILL.md", "usr/share/doc/atlasterm/skills/atlasterm/SKILL.md", "644"],
@@ -107,6 +113,9 @@ assets = [
     { source = "README.md", dest = "/usr/share/doc/atlasterm/README.md", mode = "644", doc = true },
     { source = "LICENSE", dest = "/usr/share/licenses/atlasterm/LICENSE", mode = "644", doc = true },
     { source = "mapbox.api.example", dest = "/usr/share/doc/atlasterm/mapbox.api.example", mode = "644", doc = true },
+    { source = "here.api.example", dest = "/usr/share/doc/atlasterm/here.api.example", mode = "644", doc = true },
+    { source = "tomtom.api.example", dest = "/usr/share/doc/atlasterm/tomtom.api.example", mode = "644", doc = true },
+    { source = "arcgis.api.example", dest = "/usr/share/doc/atlasterm/arcgis.api.example", mode = "644", doc = true },
     { source = "packaging/linux/atlasterm.desktop", dest = "/usr/share/applications/atlasterm.desktop", mode = "644" },
     { source = "packaging/linux/geoclue-atlasterm.conf", dest = "/usr/share/doc/atlasterm/geoclue-atlasterm.conf", mode = "644", doc = true },
     { source = "skills/atlasterm/SKILL.md", dest = "/usr/share/doc/atlasterm/skills/atlasterm/SKILL.md", mode = "644", doc = true },

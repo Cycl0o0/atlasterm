@@ -7,6 +7,7 @@ pub mod token;
 
 pub use token::{AccessToken, TokenError, TokenKind};
 
+use crate::utils::plain_text;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
@@ -17,13 +18,21 @@ pub const MAPBOX_BASE_URL: &str = "https://api.mapbox.com";
 
 /// Largest response body accepted (tiles at @2x are well below this).
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// How much of the body of a failed request is read: enough for any
+/// service's explanation.
+const MAX_ERROR_BYTES: usize = 64 * 1024;
+/// The longest wait a service may ask for before a retry, in seconds.
+const MAX_RETRY_AFTER_SECS: u64 = 3_600;
 
-/// Errors from Mapbox (or other HTTP) services, phrased for end users.
+/// Errors from the web services, phrased for end users.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ApiError {
-    #[error("Mapbox rejected the access token ({0}). Check mapbox.api")]
+    /// The credentials were refused (HTTP 401). The text names the service
+    /// and the file to check.
+    #[error("{0}")]
     Unauthorized(String),
-    #[error("Mapbox denied access ({0}); check the token's scopes and URL restrictions")]
+    /// Access was denied (HTTP 403), with the same kind of text.
+    #[error("{0}")]
     Forbidden(String),
     #[error("not found: {0}")]
     NotFound(String),
@@ -46,6 +55,21 @@ impl ApiError {
     pub fn is_transient(&self) -> bool {
         matches!(self, ApiError::RateLimited(_) | ApiError::Server { .. } | ApiError::Timeout | ApiError::Network(_))
     }
+
+    /// The same error with its text passed through `f` (to take
+    /// credentials out of what a service wrote).
+    pub(crate) fn map_text(self, f: impl Fn(&str) -> String) -> ApiError {
+        match self {
+            ApiError::Unauthorized(t) => ApiError::Unauthorized(f(&t)),
+            ApiError::Forbidden(t) => ApiError::Forbidden(f(&t)),
+            ApiError::NotFound(t) => ApiError::NotFound(f(&t)),
+            ApiError::InvalidRequest(t) => ApiError::InvalidRequest(f(&t)),
+            ApiError::Server { status, message } => ApiError::Server { status, message: f(&message) },
+            ApiError::Network(t) => ApiError::Network(f(&t)),
+            ApiError::InvalidResponse(t) => ApiError::InvalidResponse(f(&t)),
+            other @ (ApiError::RateLimited(_) | ApiError::Timeout) => other,
+        }
+    }
 }
 
 /// Builds the shared HTTP client (rustls with the `ring` provider, the
@@ -66,7 +90,12 @@ pub fn http_client_builder(timeout: Duration) -> Result<reqwest::ClientBuilder, 
     let builder = reqwest::Client::builder()
         .user_agent(concat!("AtlasTerm/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Cycl0o0/atlasterm)"))
         .timeout(timeout)
-        .connect_timeout(timeout.min(Duration::from_secs(10)));
+        .connect_timeout(timeout.min(Duration::from_secs(10)))
+        // Credentials travel in the query or in a header: they must not
+        // follow a redirection to another host, nor be given away as the
+        // address of the page a request comes from.
+        .referer(false)
+        .redirect(same_origin_redirects());
     // The platform verifier needs the Java runtime on Android: use the
     // system's certificate authorities directly (see `roots.rs`).
     #[cfg(target_os = "android")]
@@ -76,6 +105,26 @@ pub fn http_client_builder(timeout: Duration) -> Result<reqwest::ClientBuilder, 
         builder.tls_certs_only(certs)
     };
     Ok(builder)
+}
+
+/// Redirections are followed only to the host, port and scheme that were
+/// asked; any other is left unfollowed and its answer is the result (which
+/// the clients report as a failure).
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same = attempt.previous().last().is_some_and(|from| {
+            let to = attempt.url();
+            (from.scheme(), from.host_str(), from.port_or_known_default())
+                == (to.scheme(), to.host_str(), to.port_or_known_default())
+        });
+        if !same {
+            attempt.stop()
+        } else if attempt.previous().len() > 5 {
+            attempt.error("too many redirections")
+        } else {
+            attempt.follow()
+        }
+    })
 }
 
 /// Services are only reached over HTTPS; plain HTTP is accepted for loopback
@@ -117,23 +166,29 @@ fn describe_reqwest_error(error: reqwest::Error) -> String {
 
 /// Converts an unsuccessful HTTP response into an [`ApiError`].
 pub async fn error_from_response(response: reqwest::Response) -> ApiError {
-    let status = response.status().as_u16();
-    let retry_after = retry_after_secs(response.headers());
-    let body = response.text().await.unwrap_or_default();
+    let (status, retry_after, body) = failure_of(response).await;
+    // `{"message": "…"}`, or for some services `{"message": {"error": "…"}}`.
     #[derive(Deserialize)]
     struct ErrorBody {
-        message: Option<String>,
+        message: Option<serde_json::Value>,
         code: Option<String>,
     }
-    let message =
-        serde_json::from_str::<ErrorBody>(&body).ok().and_then(|b| b.message.or(b.code)).unwrap_or_else(|| {
-            let snippet: String = body.chars().take(160).collect();
-            if snippet.trim().is_empty() { format!("HTTP {status}") } else { snippet }
-        });
-    let message = token::redact_url(&message);
+    let text = |value: serde_json::Value| match value {
+        serde_json::Value::String(text) => Some(text),
+        serde_json::Value::Object(mut fields) => match fields.remove("error").or_else(|| fields.remove("message")) {
+            Some(serde_json::Value::String(text)) => Some(text),
+            _ => None,
+        },
+        _ => None,
+    };
+    let message = serde_json::from_str::<ErrorBody>(&body)
+        .ok()
+        .and_then(|b| b.message.and_then(text).or(b.code))
+        .unwrap_or_else(|| snippet(&body, status));
+    let message = plain_text(&token::redact_url(&message));
     match status {
-        401 => ApiError::Unauthorized(message),
-        403 => ApiError::Forbidden(message),
+        401 => ApiError::Unauthorized(format!("the service refused the request ({message})")),
+        403 => ApiError::Forbidden(format!("the service denied access ({message})")),
         404 => ApiError::NotFound(message),
         400 | 422 => ApiError::InvalidRequest(message),
         429 => ApiError::RateLimited(retry_after.unwrap_or(60)),
@@ -143,12 +198,103 @@ pub async fn error_from_response(response: reqwest::Response) -> ApiError {
 
 fn retry_after_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     if let Some(v) = headers.get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()) {
-        return v.trim().parse().ok();
+        // A wait is bounded whatever the service says.
+        return v.trim().parse::<u64>().ok().map(|secs| secs.min(MAX_RETRY_AFTER_SECS));
     }
     // Mapbox reports the reset time as a Unix timestamp.
     let reset: u64 = headers.get("x-rate-limit-reset")?.to_str().ok()?.trim().parse().ok()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     Some(reset.saturating_sub(now).clamp(1, 3_600))
+}
+
+/// The body of a successful response, within the size limit. It is read
+/// piece by piece, so that a body of unannounced or compressed size never
+/// takes more memory than the limit.
+pub(crate) async fn body_of(mut response: reqwest::Response) -> Result<Vec<u8>, ApiError> {
+    let too_large = || ApiError::InvalidResponse("response body too large".into());
+    if response.content_length().is_some_and(|len| len > MAX_BODY_BYTES as u64) {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
+        if bytes.len() + chunk.len() > MAX_BODY_BYTES {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Decodes the JSON body of a successful response to a request for `path`.
+pub(crate) async fn json_from<T: DeserializeOwned>(response: reqwest::Response, path: &str) -> Result<T, ApiError> {
+    let bytes = body_of(response).await?;
+    serde_json::from_slice(&bytes).map_err(|e| {
+        tracing::warn!(target: "atlasterm::api", path = %loggable_path(path), error = %e, "cannot decode response");
+        ApiError::InvalidResponse(e.to_string())
+    })
+}
+
+/// The binary body of a successful response, which must be of the
+/// expected media type family.
+pub(crate) async fn binary_from(response: reqwest::Response, expected_type: &str) -> Result<BinaryResponse, ApiError> {
+    let headers = response.headers();
+    let max_age = headers.get(reqwest::header::CACHE_CONTROL).and_then(|v| v.to_str().ok()).and_then(parse_max_age);
+    // "No content" is how a service says that a tile is empty: there is no
+    // body and no media type to check. An empty body is valid for vector
+    // tiles; decoders reject it where it is not.
+    if response.status() == reqwest::StatusCode::NO_CONTENT {
+        return Ok(BinaryResponse { bytes: Vec::new(), max_age });
+    }
+    let content_type =
+        headers.get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+    if !content_type.starts_with(expected_type) {
+        return Err(ApiError::InvalidResponse(format!("expected {expected_type}* content, got {content_type:?}")));
+    }
+    let bytes = body_of(response).await?;
+    Ok(BinaryResponse { bytes, max_age })
+}
+
+/// What a service answered to an unsuccessful request: the status, how long
+/// to wait when it says so, and its body.
+pub(crate) async fn failure_of(mut response: reqwest::Response) -> (u16, Option<u64>, String) {
+    let status = response.status().as_u16();
+    let retry_after = retry_after_secs(response.headers());
+    // Only the start of the body is read: it holds the explanation.
+    let mut bytes = Vec::new();
+    while bytes.len() < MAX_ERROR_BYTES
+        && let Ok(Some(chunk)) = response.chunk().await
+    {
+        bytes.extend_from_slice(&chunk[..chunk.len().min(MAX_ERROR_BYTES - bytes.len())]);
+    }
+    (status, retry_after, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// An [`ApiError`] for an unsuccessful request to `service` (its name, and
+/// the file holding its credentials), given the message found in the body.
+pub(crate) fn service_error(
+    service: &str,
+    credentials: &str,
+    status: u16,
+    retry_after: Option<u64>,
+    message: String,
+) -> ApiError {
+    // What a service writes is shown as plain text, without credentials.
+    let message = plain_text(&token::redact_url(&message));
+    match status {
+        401 => ApiError::Unauthorized(format!("{service} rejected the {credentials} ({message})")),
+        403 => ApiError::Forbidden(format!("{service} denied access ({message})")),
+        404 => ApiError::NotFound(message),
+        400 | 422 => ApiError::InvalidRequest(message),
+        429 => ApiError::RateLimited(retry_after.unwrap_or(60)),
+        _ => ApiError::Server { status, message },
+    }
+}
+
+/// The start of a response body, for an error message, when nothing better
+/// could be read from it.
+pub(crate) fn snippet(body: &str, status: u16) -> String {
+    let snippet: String = plain_text(body).chars().take(160).collect();
+    if snippet.is_empty() { format!("HTTP {status}") } else { snippet }
 }
 
 /// Result of a token check against `/tokens/v2`.
@@ -213,21 +359,18 @@ impl MapboxClient {
         if response.status().is_success() {
             Ok(response)
         } else {
-            let error = error_from_response(response).await;
+            let error = match error_from_response(response).await {
+                ApiError::Unauthorized(reason) => rejected(&reason),
+                ApiError::Forbidden(reason) => ApiError::Forbidden(format!(
+                    "Mapbox denied access ({}); check the token's scopes and URL restrictions",
+                    reason_only(&reason)
+                )),
+                other => other,
+            }
+            .map_text(|text| self.token.scrub(text));
             tracing::warn!(target: "atlasterm::api", path = %logged, %error, "request failed");
             Err(error)
         }
-    }
-
-    async fn body(response: reqwest::Response) -> Result<Vec<u8>, ApiError> {
-        if response.content_length().is_some_and(|len| len as usize > MAX_BODY_BYTES) {
-            return Err(ApiError::InvalidResponse("response body too large".into()));
-        }
-        let bytes = response.bytes().await.map_err(map_reqwest_error)?;
-        if bytes.len() > MAX_BODY_BYTES {
-            return Err(ApiError::InvalidResponse("response body too large".into()));
-        }
-        Ok(bytes.to_vec())
     }
 
     /// GET returning JSON.
@@ -236,12 +379,7 @@ impl MapboxClient {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T, ApiError> {
-        let response = self.get(path, query).await?;
-        let bytes = Self::body(response).await?;
-        serde_json::from_slice(&bytes).map_err(|e| {
-            tracing::warn!(target: "atlasterm::api", path = %loggable_path(path), error = %e, "cannot decode response");
-            ApiError::InvalidResponse(e.to_string())
-        })
+        json_from(self.get(path, query).await?, path).await
     }
 
     /// GET returning binary content of the expected media type family.
@@ -251,18 +389,7 @@ impl MapboxClient {
         query: &[(&str, String)],
         expected_type: &str,
     ) -> Result<BinaryResponse, ApiError> {
-        let response = self.get(path, query).await?;
-        let headers = response.headers();
-        let content_type =
-            headers.get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
-        if !content_type.starts_with(expected_type) {
-            return Err(ApiError::InvalidResponse(format!("expected {expected_type}* content, got {content_type:?}")));
-        }
-        let max_age = headers.get(reqwest::header::CACHE_CONTROL).and_then(|v| v.to_str().ok()).and_then(parse_max_age);
-        // An empty body is valid for some content (vector tiles of empty
-        // areas); decoders reject it where it is not.
-        let bytes = Self::body(response).await?;
-        Ok(BinaryResponse { bytes, max_age })
+        binary_from(self.get(path, query).await?, expected_type).await
     }
 
     /// Checks the token with the Tokens API.
@@ -279,13 +406,23 @@ impl MapboxClient {
         let reply: Reply = self.get_json("/tokens/v2", &[]).await?;
         match reply.code.as_str() {
             "TokenValid" => Ok(TokenStatus { kind: self.token.kind(), user: reply.token.and_then(|t| t.user) }),
-            "TokenExpired" => Err(ApiError::Unauthorized("token expired".into())),
-            "TokenRevoked" => Err(ApiError::Unauthorized("token revoked".into())),
-            "TokenMalformed" => Err(ApiError::Unauthorized("token malformed".into())),
-            "TokenInvalid" => Err(ApiError::Unauthorized("token invalid".into())),
+            "TokenExpired" => Err(rejected("token expired")),
+            "TokenRevoked" => Err(rejected("token revoked")),
+            "TokenMalformed" => Err(rejected("token malformed")),
+            "TokenInvalid" => Err(rejected("token invalid")),
             other => Err(ApiError::InvalidResponse(format!("unknown token status {other}"))),
         }
     }
+}
+
+/// Mapbox refused the token.
+fn rejected(reason: &str) -> ApiError {
+    ApiError::Unauthorized(format!("Mapbox rejected the access token ({}). Check mapbox.api", reason_only(reason)))
+}
+
+/// The service's own words inside a general refusal message.
+fn reason_only(text: &str) -> &str {
+    text.split_once('(').and_then(|(_, rest)| rest.strip_suffix(')')).unwrap_or(text)
 }
 
 /// The request path with coordinates removed, for the log: path segments

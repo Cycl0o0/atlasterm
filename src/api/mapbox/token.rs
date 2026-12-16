@@ -102,6 +102,13 @@ impl AccessToken {
     }
 }
 
+impl AccessToken {
+    /// `text` without the token, should a service have repeated it.
+    pub(crate) fn scrub(&self, text: &str) -> String {
+        text.replace(&*self.0, &self.redacted())
+    }
+}
+
 impl fmt::Debug for AccessToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "AccessToken({})", self.redacted())
@@ -114,12 +121,19 @@ impl fmt::Display for AccessToken {
     }
 }
 
-/// Replaces the value of any `access_token=` query parameter in `text`.
+/// Query parameters that carry credentials: Mapbox's token, HERE's key
+/// (which HERE spells both ways) and Esri's token.
+const SECRET_PARAMETERS: [&str; 4] = ["access_token=", "apiKey=", "apikey=", "token="];
+
+/// Replaces the value of any credential query parameter (`access_token=`,
+/// `apiKey=`) in `text`.
 pub fn redact_url(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(pos) = rest.find("access_token=") {
-        let start = pos + "access_token=".len();
+    while let Some((pos, name)) =
+        SECRET_PARAMETERS.iter().filter_map(|name| rest.find(name).map(|pos| (pos, *name))).min_by_key(|(pos, _)| *pos)
+    {
+        let start = pos + name.len();
         out.push_str(&rest[..start]);
         out.push_str("REDACTED");
         let end = rest[start..]
@@ -191,5 +205,9 @@ mod tests {
         );
         assert_eq!(redact_url("access_token=pk.a.b"), "access_token=REDACTED");
         assert_eq!(redact_url("nothing here"), "nothing here");
+        assert_eq!(
+            redact_url("https://router.hereapi.com/v8/routes?apiKey=abc-DEF_123&lang=fr and apikey=xyz"),
+            "https://router.hereapi.com/v8/routes?apiKey=REDACTED&lang=fr and apikey=REDACTED"
+        );
     }
 }

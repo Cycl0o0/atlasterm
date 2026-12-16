@@ -3,8 +3,9 @@
 
 use atlasterm::api::directions::{self, DirectionsRequest, Profile};
 use atlasterm::api::mapbox::{AccessToken, ApiError, MapboxClient, TokenKind};
+use atlasterm::api::nearby::Elevation;
 use atlasterm::api::search::{self, SearchParams};
-use atlasterm::api::{geocoding, tilequery};
+use atlasterm::api::{MapService, geocoding, tilequery};
 use atlasterm::places::{self, PlaceQuery};
 use atlasterm::routing::{MapboxRouter, RoutePlanner, RouteRequest, RoutingError, TravelMode};
 use atlasterm::utils::LatLon;
@@ -21,11 +22,19 @@ fn fixture(name: &str) -> serde_json::Value {
     serde_json::from_str(&text).unwrap()
 }
 
-async fn setup() -> (MockServer, MapboxClient) {
+async fn setup() -> (MockServer, MapService) {
     let server = MockServer::start().await;
     let client =
         MapboxClient::with_base_url(AccessToken::parse(TOKEN).unwrap(), Duration::from_secs(2), &server.uri()).unwrap();
-    (server, client)
+    (server, client.into())
+}
+
+/// The Mapbox client of a service made by [`setup`].
+fn mapbox(service: &MapService) -> &MapboxClient {
+    match service {
+        MapService::Mapbox(client) => client,
+        other => panic!("not Mapbox: {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -37,10 +46,13 @@ async fn token_validation() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "code": "TokenValid", "token": {"usage": "pk", "user": "test", "authorization": "x"}
         })))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
-    let status = client.validate_token().await.unwrap();
+    let status = mapbox(&client).validate_token().await.unwrap();
+    // The service-neutral check asks the same.
+    let access = client.check().await.unwrap();
+    assert!(!access.secret_token && access.notices.is_none());
     assert_eq!(status.kind, TokenKind::Public);
     assert_eq!(status.user.as_deref(), Some("test"));
 
@@ -49,7 +61,10 @@ async fn token_validation() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"code": "TokenRevoked"})))
         .mount(&server)
         .await;
-    assert_eq!(client.validate_token().await.unwrap_err(), ApiError::Unauthorized("token revoked".into()));
+    let err = mapbox(&client).validate_token().await.unwrap_err();
+    assert!(matches!(&err, ApiError::Unauthorized(_)), "{err:?}");
+    // The message names the service, the reason and the file to check.
+    assert_eq!(err.to_string(), "Mapbox rejected the access token (token revoked). Check mapbox.api");
 }
 
 #[tokio::test]
@@ -105,7 +120,6 @@ async fn business_search_filters_by_radius() {
     let (server, client) = setup().await;
     Mock::given(path("/search/searchbox/v1/category/cafe"))
         .and(query_param("limit", "25"))
-        .and(query_param("types", "poi"))
         .respond_with(ResponseTemplate::new(200).set_body_json(fixture("searchbox_category.json")))
         .expect(1)
         .mount(&server)
@@ -118,6 +132,9 @@ async fn business_search_filters_by_radius() {
         language: "en".into(),
     };
     let results = places::search_places(&client, &query).await.unwrap();
+    // The category request has no filter by type: Mapbox refuses it there.
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests[0].url.query_pairs().all(|(key, _)| key != "types"), "{}", requests[0].url);
     // The fixture has cafés at about 77 m, 97 m and 122 m.
     assert_eq!(results.hits.len(), 2);
     assert_eq!(results.outside_radius, 1);
@@ -125,6 +142,79 @@ async fn business_search_filters_by_radius() {
 
     let nothing = PlaceQuery { category: None, ..query };
     assert!(matches!(places::search_places(&client, &nothing).await, Err(ApiError::InvalidRequest(_))));
+}
+
+#[tokio::test]
+async fn categories_by_name_and_unknown_categories() {
+    let (server, client) = setup().await;
+    // A category given by its name is asked for by the id Mapbox gives it.
+    Mock::given(path("/search/searchbox/v1/category/coffee_shop"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("searchbox_category.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    // Words that are no category of Mapbox are searched for.
+    Mock::given(path("/search/searchbox/v1/category/bouquiniste"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({"message": "Not Found"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/search/searchbox/v1/forward"))
+        .and(query_param("q", "Bouquiniste"))
+        .and(query_param("types", "poi"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("searchbox_forward.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let category = |id: &str| Some(atlasterm::api::search::Category { id: id.into(), name: id.into() });
+    let mut query = PlaceQuery {
+        text: None,
+        category: category("Coffee Shop"),
+        center: BORDEAUX,
+        radius_m: 150.0,
+        language: "en".into(),
+    };
+    assert_eq!(places::search_places(&client, &query).await.unwrap().hits.len(), 3);
+    query.category = category("Bouquiniste");
+    // The fixture's places are elsewhere: the request was made, nothing is near.
+    let results = places::search_places(&client, &query).await.unwrap();
+    assert!(results.hits.is_empty() && results.outside_radius > 0);
+}
+
+#[tokio::test]
+async fn credentials_do_not_follow_a_redirection_to_another_host() {
+    let (server, client) = setup().await;
+    let elsewhere = MockServer::start().await;
+    Mock::given(path("/search/geocode/v6/reverse"))
+        .and(query_param("latitude", "1.000000"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header(
+                "location",
+                format!("{}/search/geocode/v6/reverse?latitude=9", elsewhere.uri()).as_str(),
+            ),
+        )
+        .mount(&server)
+        .await;
+    // Within the service, a redirection is followed, without telling where
+    // the request comes from (the address holds the token).
+    Mock::given(path("/search/geocode/v6/reverse"))
+        .and(query_param("latitude", "2.000000"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", "/moved"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/moved"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("geocode_reverse.json")))
+        .mount(&server)
+        .await;
+    Mock::given(path_regex(".*")).respond_with(ResponseTemplate::new(200)).mount(&elsewhere).await;
+    let at = |lat: f64| LatLon { lat, lon: 0.0 };
+    let err = geocoding::reverse(&client, at(1.0), "en").await.unwrap_err();
+    assert!(matches!(err, ApiError::Server { status: 302, .. }), "{err:?}");
+    assert!(elsewhere.received_requests().await.unwrap().is_empty(), "the other host was never asked");
+    assert!(geocoding::reverse(&client, at(2.0), "en").await.unwrap().best().is_some());
+    let requests = server.received_requests().await.unwrap();
+    let moved = requests.iter().find(|r| r.url.path() == "/moved").expect("followed");
+    assert!(!moved.headers.contains_key("referer"));
 }
 
 #[tokio::test]
@@ -150,10 +240,10 @@ async fn directions_and_route_planner() {
         language: "en".into(),
         units: atlasterm::utils::format::Units::Metric,
     };
-    let result = directions::directions(&client, &request).await.unwrap();
+    let result = directions::directions(mapbox(&client), &request).await.unwrap();
     assert_eq!(result.routes[0].mode, TravelMode::Walking);
 
-    let planner = RoutePlanner::new(vec![Arc::new(MapboxRouter::new(client.clone()))]);
+    let planner = RoutePlanner::new(vec![Arc::new(MapboxRouter::new(mapbox(&client).clone()))]);
     let req = |mode| RouteRequest {
         origin: BORDEAUX,
         destination,
@@ -178,8 +268,12 @@ async fn tilequery_surroundings() {
         .respond_with(ResponseTemplate::new(200).set_body_json(fixture("tilequery.json")))
         .mount(&server)
         .await;
-    let features = tilequery::query(&client, tilequery::STREETS_AND_TERRAIN, BORDEAUX, 60, 200).await.unwrap();
-    assert_eq!(tilequery::summarize(&features).elevation_band_m, Some((10, 20)));
+    let features = tilequery::query(mapbox(&client), tilequery::STREETS_AND_TERRAIN, BORDEAUX, 60, 200).await.unwrap();
+    assert_eq!(tilequery::summarize(&features).elevation, Some(Elevation::Band(10, 20)));
+    // The same through the service-neutral request.
+    let around = atlasterm::api::nearby::around(&client, BORDEAUX, "en").await.unwrap();
+    assert_eq!(around.elevation, Some(Elevation::Band(10, 20)));
+    assert!(around.features.is_some_and(|f| !f.is_empty()));
 }
 
 #[tokio::test]
@@ -218,7 +312,20 @@ async fn http_errors_are_mapped() {
         .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)).set_body_json(serde_json::json!({})))
         .mount(&server)
         .await;
+    // Some answers hold the words one level deeper.
+    Mock::given(path("/search/geocode/v6/reverse"))
+        .and(query_param("latitude", "7.000000"))
+        .respond_with(respond(
+            400,
+            serde_json::json!({"message": {"status_code": 400, "error": "Query deserialize error: unknown field"}}),
+        ))
+        .mount(&server)
+        .await;
     let at = |lat: f64| LatLon { lat, lon: 0.0 };
+    assert_eq!(
+        geocoding::reverse(&client, at(7.0), "en").await.unwrap_err(),
+        ApiError::InvalidRequest("Query deserialize error: unknown field".into())
+    );
     let err = geocoding::reverse(&client, at(1.0), "en").await.unwrap_err();
     assert!(matches!(&err, ApiError::Unauthorized(m) if m.contains("Invalid Token")));
     assert!(!err.to_string().contains(TOKEN), "errors never contain the token");
@@ -238,12 +345,13 @@ async fn network_failure_is_reported_without_url() {
     // refused connection for about two seconds before failing, so the
     // timeout must be longer.
     let port = 1;
-    let client = MapboxClient::with_base_url(
+    let client: MapService = MapboxClient::with_base_url(
         AccessToken::parse(TOKEN).unwrap(),
         Duration::from_secs(10),
         &format!("http://127.0.0.1:{port}"),
     )
-    .unwrap();
+    .unwrap()
+    .into();
     let err = geocoding::reverse(&client, BORDEAUX, "en").await.unwrap_err();
     assert!(matches!(err, ApiError::Network(_)), "{err:?}");
     assert!(!err.to_string().contains("access_token"));

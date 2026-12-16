@@ -66,6 +66,16 @@ impl Feature {
             _ => None,
         })
     }
+
+    /// Whether a property is set: `true`, a number other than zero, or the
+    /// words `true` or `yes`.
+    pub fn flag(&self, key: &str) -> bool {
+        self.properties.iter().find(|(k, _)| k == key).is_some_and(|(_, v)| match v {
+            Value::Bool(b) => *b,
+            Value::Number(n) => *n != 0.0,
+            Value::String(s) => matches!(s.as_str(), "true" | "yes"),
+        })
+    }
 }
 
 /// Minimal protocol buffer reader.

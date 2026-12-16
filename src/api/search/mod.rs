@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Mapbox Search Box API: forward search (addresses, places and points of
-//! interest), category search and the category list.
+//! Search for addresses, places and points of interest with the map
+//! service in use, and what a result holds. The Mapbox implementation
+//! (Search Box API: forward search, category search and the category list)
+//! is here; HERE's, TomTom's and Esri's are with their clients.
 //!
 //! Results are for display only and are not stored.
 
 use crate::api::geocoding::{AddressContext, RawContext};
 use crate::api::mapbox::{ApiError, MapboxClient};
+use crate::api::{MapService, esri, here, tomtom};
 use crate::utils::{LatLon, plain_text};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -55,7 +58,8 @@ impl Place {
     }
 }
 
-/// Optional business details. `None` means Mapbox did not provide the field.
+/// Optional business details. `None` means the service did not provide the
+/// field.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaceMetadata {
     pub phone: Option<String>,
@@ -131,10 +135,11 @@ impl OpeningHours {
     }
 }
 
-/// A Search Box category.
+/// A category of places, as the service in use names it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Category {
-    /// Canonical id used in requests, e.g. `coffee_shop`.
+    /// Id used in requests: `coffee_shop` (Mapbox), `100-1100-0010` (HERE),
+    /// `cafe` (TomTom), `Coffee Shop` (Esri).
     pub id: String,
     pub name: String,
 }
@@ -314,7 +319,31 @@ fn common_query(params: &SearchParams<'_>, max_limit: u8) -> Vec<(&'static str, 
 }
 
 /// Free-text search for addresses, places and points of interest.
-pub async fn forward(client: &MapboxClient, text: &str, params: &SearchParams<'_>) -> Result<Vec<Place>, ApiError> {
+pub async fn forward(service: &MapService, text: &str, params: &SearchParams<'_>) -> Result<Vec<Place>, ApiError> {
+    match service {
+        MapService::Mapbox(client) => mapbox_forward(client, text, params).await,
+        MapService::Here(client) => here::search::discover(client, text, params).await,
+        MapService::TomTom(client) => tomtom::search::discover(client, text, params).await,
+        MapService::Esri(client) => esri::search::find(client, text, params).await,
+    }
+}
+
+/// All categories of places of the service, sorted by name.
+pub async fn list_categories(service: &MapService, language: &str) -> Result<Vec<Category>, ApiError> {
+    match service {
+        MapService::Mapbox(client) => mapbox_categories(client, language).await,
+        MapService::Here(_) => Ok(here::categories::all()),
+        MapService::TomTom(_) => Ok(tomtom::categories::all()),
+        MapService::Esri(_) => Ok(esri::categories::all()),
+    }
+}
+
+/// Free-text search with the Search Box API.
+pub(crate) async fn mapbox_forward(
+    client: &MapboxClient,
+    text: &str,
+    params: &SearchParams<'_>,
+) -> Result<Vec<Place>, ApiError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(ApiError::InvalidRequest("the search text is empty".into()));
@@ -329,8 +358,8 @@ pub async fn forward(client: &MapboxClient, text: &str, params: &SearchParams<'_
     Ok(convert(raw))
 }
 
-/// Points of interest of one category.
-pub async fn category(
+/// Points of interest of one Search Box category.
+pub(crate) async fn mapbox_category(
     client: &MapboxClient,
     category_id: &str,
     params: &SearchParams<'_>,
@@ -338,14 +367,16 @@ pub async fn category(
     if category_id.is_empty() || !category_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return Err(ApiError::InvalidRequest(format!("invalid category id {category_id:?}")));
     }
-    let query = common_query(params, MAX_CATEGORY_LIMIT);
+    // Every result of a category is a point of interest: the request has
+    // no filter by type, and is refused with one.
+    let query = common_query(&SearchParams { types: None, ..params.clone() }, MAX_CATEGORY_LIMIT);
     let path = format!("/search/searchbox/v1/category/{category_id}");
     let raw: RawCollection = client.get_json(&path, &query).await?;
     Ok(convert(raw))
 }
 
-/// All categories, sorted by name.
-pub async fn list_categories(client: &MapboxClient, language: &str) -> Result<Vec<Category>, ApiError> {
+/// All Search Box categories, sorted by name.
+pub(crate) async fn mapbox_categories(client: &MapboxClient, language: &str) -> Result<Vec<Category>, ApiError> {
     let raw: RawCategoryList =
         client.get_json("/search/searchbox/v1/list/category", &[("language", language.to_owned())]).await?;
     let mut list: Vec<Category> = raw

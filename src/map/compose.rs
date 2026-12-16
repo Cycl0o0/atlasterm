@@ -15,17 +15,19 @@ use crate::map::raster::{Frame, Rgb, TileImage};
 use crate::map::viewport::{RasterSpec, Viewport};
 use std::sync::Arc;
 
-/// Highest zoom level served by the Mapbox Static Tiles API.
+/// Highest zoom level of web map tiles (each service has its own limit at
+/// or below it, see `TileSource::max_zoom`).
 pub const MAX_TILE_ZOOM: u8 = 22;
 /// How many zoom levels up to look for a placeholder tile.
 const MAX_ANCESTOR_LEVELS: u8 = 6;
 
 /// Tile zoom whose resolution best matches the output: tile pixels are at
 /// least as dense as output pixels (so detail is never invented), and at
-/// most twice as dense.
-pub fn tile_zoom(view_zoom: f64, scale: f64, tile_px: u32) -> u8 {
+/// most twice as dense, up to the deepest level the service has
+/// (`max_zoom`), whose tiles are enlarged beyond it.
+pub fn tile_zoom(view_zoom: f64, scale: f64, tile_px: u32, max_zoom: u8) -> u8 {
     let ideal = view_zoom + (WORLD_TILE_PX * scale / tile_px as f64).log2();
-    (ideal - 1e-9).ceil().clamp(0.0, MAX_TILE_ZOOM as f64) as u8
+    (ideal - 1e-9).ceil().clamp(0.0, f64::from(max_zoom.min(MAX_TILE_ZOOM))) as u8
 }
 
 enum Slot {
@@ -126,12 +128,13 @@ pub fn compose(
     view: &Viewport,
     spec: RasterSpec,
     tile_px: u32,
+    max_zoom: u8,
     lookup: &mut dyn FnMut(TileId) -> Option<Arc<TileImage>>,
     background: Rgb,
     fallback: Rgb,
 ) -> Composition {
     let (width, height) = (spec.width.max(1), spec.height.max(1));
-    let tz = tile_zoom(view.zoom(), spec.scale, tile_px);
+    let tz = tile_zoom(view.zoom(), spec.scale, tile_px, max_zoom);
     let n = 1i64 << tz;
     let tile = tile_px as i64;
     let world_tile_px = (n * tile) as f64;
@@ -258,12 +261,16 @@ mod tests {
     #[test]
     fn chooses_tile_zoom_for_resolution() {
         // 512-pixel tiles one zoom level below give 1:1 pixels.
-        assert_eq!(tile_zoom(14.0, 1.0, 512), 13);
-        assert_eq!(tile_zoom(14.5, 1.0, 512), 14);
+        assert_eq!(tile_zoom(14.0, 1.0, 512, MAX_TILE_ZOOM), 13);
+        assert_eq!(tile_zoom(14.5, 1.0, 512, MAX_TILE_ZOOM), 14);
         // @2x tiles on a 2x display.
-        assert_eq!(tile_zoom(14.0, 2.0, 1024), 13);
-        assert_eq!(tile_zoom(0.0, 1.0, 512), 0);
-        assert_eq!(tile_zoom(30.0, 1.0, 512), MAX_TILE_ZOOM);
+        assert_eq!(tile_zoom(14.0, 2.0, 1024, MAX_TILE_ZOOM), 13);
+        assert_eq!(tile_zoom(0.0, 1.0, 512, MAX_TILE_ZOOM), 0);
+        assert_eq!(tile_zoom(30.0, 1.0, 512, MAX_TILE_ZOOM), MAX_TILE_ZOOM);
+        // A service with shallower tiles: its deepest level is enlarged.
+        assert_eq!(tile_zoom(21.0, 1.0, 256, 19), 19);
+        assert_eq!(tile_zoom(14.0, 2.0, 512, 20), 14);
+        assert_eq!(tile_zoom(14.0, 1.0, 256, 22), 14);
     }
 
     #[test]
@@ -273,8 +280,8 @@ mod tests {
         // of 0.25 at view zoom 0 also makes it 64 output pixels wide: 1:1.
         let view = Viewport::new(LatLon { lat: 0.0, lon: 0.0 }, 0.0);
         let spec = RasterSpec { width: 40, height: 30, scale: 0.25 };
-        assert_eq!(tile_zoom(0.0, 0.25, 16), 2);
-        let comp = compose(&view, spec, 16, &mut |id| tiles.get(&id).cloned(), [1, 2, 3], [9, 9, 9]);
+        assert_eq!(tile_zoom(0.0, 0.25, 16, MAX_TILE_ZOOM), 2);
+        let comp = compose(&view, spec, 16, MAX_TILE_ZOOM, &mut |id| tiles.get(&id).cloned(), [1, 2, 3], [9, 9, 9]);
         assert_eq!(comp.missing, 0);
         // The world center (32, 32) is at the raster center (20, 15), so
         // output pixel (x, y) shows global pixel (x + 12, y + 17): one step
@@ -295,11 +302,11 @@ mod tests {
         let view = Viewport::new(LatLon { lat: 0.0, lon: 0.0 }, 0.0);
         let spec = RasterSpec { width: 8, height: 8, scale: 0.25 };
         // Only zoom-1 tiles are available, zoom 2 is requested.
-        let comp = compose(&view, spec, 16, &mut |id| z1.get(&id).cloned(), [0, 0, 0], [7, 7, 7]);
+        let comp = compose(&view, spec, 16, MAX_TILE_ZOOM, &mut |id| z1.get(&id).cloned(), [0, 0, 0], [7, 7, 7]);
         assert_eq!(comp.missing, 4);
         let p = comp.frame.get(0, 0);
         assert_eq!(p[2], 10, "pixel comes from a zoom-1 ancestor");
-        let none = compose(&view, spec, 16, &mut |_| None, [0, 0, 0], [7, 7, 7]);
+        let none = compose(&view, spec, 16, MAX_TILE_ZOOM, &mut |_| None, [0, 0, 0], [7, 7, 7]);
         assert_eq!(none.frame.get(3, 3), [7, 7, 7]);
     }
 
@@ -308,7 +315,7 @@ mod tests {
         let tiles = all_tiles(0, 16);
         let view = Viewport::new(LatLon { lat: 85.0, lon: 0.0 }, 0.0);
         let spec = RasterSpec { width: 20, height: 20, scale: 1.0 / 16.0 };
-        let comp = compose(&view, spec, 16, &mut |id| tiles.get(&id).cloned(), [5, 6, 7], [9, 9, 9]);
+        let comp = compose(&view, spec, 16, MAX_TILE_ZOOM, &mut |id| tiles.get(&id).cloned(), [5, 6, 7], [9, 9, 9]);
         assert_eq!(comp.frame.get(10, 0), [5, 6, 7]);
         assert_ne!(comp.frame.get(10, 19), [5, 6, 7]);
     }
@@ -318,7 +325,7 @@ mod tests {
         let tiles = all_tiles(1, 16);
         let view = Viewport::new(LatLon { lat: 0.0, lon: 179.0 }, 0.0);
         let spec = RasterSpec { width: 16, height: 4, scale: 0.125 };
-        let comp = compose(&view, spec, 16, &mut |id| tiles.get(&id).cloned(), [0, 0, 0], [0, 0, 0]);
+        let comp = compose(&view, spec, 16, MAX_TILE_ZOOM, &mut |id| tiles.get(&id).cloned(), [0, 0, 0], [0, 0, 0]);
         assert_eq!(comp.missing, 0);
         // Left half shows the east edge of the world, right half the west edge.
         assert_eq!(comp.frame.get(0, 2)[0] as u32, 24);
@@ -331,7 +338,7 @@ mod tests {
         let tiles = all_tiles(3, 16);
         let view = Viewport::new(LatLon { lat: 0.0, lon: 0.0 }, 0.5);
         let spec = RasterSpec { width: 10, height: 10, scale: 0.25 };
-        let comp = compose(&view, spec, 16, &mut |id| tiles.get(&id).cloned(), [0, 0, 0], [0, 0, 0]);
+        let comp = compose(&view, spec, 16, MAX_TILE_ZOOM, &mut |id| tiles.get(&id).cloned(), [0, 0, 0], [0, 0, 0]);
         assert_eq!(comp.missing, 0);
         // Consecutive output pixels advance by √2 source pixels.
         let a = comp.frame.get(2, 5)[0] as f64;

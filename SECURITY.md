@@ -16,17 +16,24 @@ wish.
 
 ## Scope and design
 
-Relevant areas include, for example: exposure of the Mapbox access token,
+Relevant areas include, for example: exposure of the credentials of a map
+service (the Mapbox access token, the HERE, TomTom or Esri API key),
 handling of untrusted data (API responses, tile images, NMEA and gpsd input,
 configuration files), terminal escape-sequence injection, and file handling.
 
 What AtlasTerm does to protect you:
 
-- **Token.** The token is read from a file, validated before use and only
-  sent to `api.mapbox.com` over HTTPS. It is redacted (`pk.…abcd`) in every
-  log line, error message and screen, and transport errors are stripped of
-  URLs. `mapbox.api` is ignored by Git. Use a public (`pk.`) token: a secret
-  token triggers a warning.
+- **Credentials.** The token or key of the map service in use is read
+  from a file, validated before use and only sent to that service over
+  HTTPS (`api.mapbox.com`, the `hereapi.com` hosts, `api.tomtom.com`, the
+  `arcgis.com` hosts of Esri's location services): as a query parameter for
+  Mapbox and HERE, as a request header for TomTom and Esri (except Esri's
+  two tile servers, which take it only in the query). Esri's style document
+  is asked for without the key written into it (`echoToken=false`).
+  It is shortened (`pk.…abcd`) in every log line, error message and
+  screen, and transport errors are stripped of URLs. `*.api` files are
+  ignored by Git. Use a public (`pk.`) Mapbox token: a secret token
+  triggers a warning.
 - **Transport.** All network requests use HTTPS with certificate
   verification against the operating system's trust store (rustls). Plain
   HTTP endpoints are refused, except loopback addresses used by the tests.

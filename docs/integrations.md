@@ -14,6 +14,7 @@ atlasterm reverse 44.8378,-0.5792 --json
 atlasterm locate --precise --address --json
 atlasterm route here "Place de la Bourse, Bordeaux" --mode walking --json
 atlasterm places --category pharmacy --near here --radius 800 --json
+atlasterm --service here places --category 100-1100 --near 44.8378,-0.5792 --json
 atlasterm departures "Place de la Bourse, Bordeaux" --limit 8 --json
 atlasterm link "https://maps.apple.com/?ll=44.84,-0.57&q=Bourse" --json
 atlasterm favorites list --json
@@ -21,15 +22,23 @@ atlasterm favorites list --json
 
 - **Places** (`route`, `places --near`, `departures`) are `LAT,LON`, `here`
   (your position, from the configured provider), a map link, or a name or
-  address searched with Mapbox (the first result).
+  address searched with the map service (the first result).
+- **The map service** is the configured one (`map.service`), or the one
+  named with `--service mapbox|here|tomtom|esri`, which every command
+  accepts. Results have the same shape whichever answers. Category ids
+  belong to a service: list them with `atlasterm categories` (for example
+  `cafe` with Mapbox and TomTom, `100-1100` with HERE, `Coffee Shop` with
+  Esri); `--category` also takes a name.
 - **Exit status**: `0` results, `1` nothing found (the JSON is still
   printed), `2` error (a message on standard error).
 - **JSON**: coordinates `lat`/`lon` in decimal degrees, meters, seconds,
   times in RFC 3339 (UTC). Each result includes the `attribution` to show
   with the data. The shapes are described in
   [skills/atlasterm/references/json-output.md](../skills/atlasterm/references/json-output.md).
-- **Without a Mapbox token**, `departures`, `route --mode transit` between
-  coordinates, `link`, `favorites` and `locate` still work.
+- **Without any credentials**, `departures`, `route` between coordinates
+  (public transport through Transitous; driving, walking and cycling
+  through the routing service that needs no key), `link`, `favorites` and
+  `locate` still work.
 
 For example, the next tram from where you are, in a status line:
 
@@ -88,8 +97,8 @@ xdg-mime default atlasterm.desktop x-scheme-handler/geo
 - `atlasterm --track FILE` (repeatable) shows a file's tracks (GPX `trk` and
   `rte`, GeoJSON lines) and waypoints on the map, and fits the map to them.
 
-Routes computed by Mapbox are not exported: Mapbox's terms restrict storing
-its results.
+Routes computed by the map services are not exported: their terms restrict
+storing their results.
 
 ## MCP server
 
@@ -133,9 +142,17 @@ Most other clients take a JSON configuration such as:
 }
 ```
 
-The server reads the same configuration and token as the application
-(`--config` and `--token-file` work as usual) and logs to the usual log
-file, never to standard output.
+The server reads the same configuration and credentials as the application
+(`--config`, `--service` and the options naming a credentials file work as
+usual) and logs to the usual log file, never to standard output. Its
+instructions to the client name the services in use.
+
+The terms of the map service apply to what an assistant does with its
+results. HERE's do not allow its results to be used in connection with an
+artificial intelligence system without HERE's permission: with
+`map.service = "here"`, using the MCP server or the agent skill is your
+decision and needs that permission. Mapbox's, TomTom's and Esri's terms
+have their own conditions on such uses; read them for your case.
 
 ## Agent skill
 

@@ -9,45 +9,82 @@ and read the log:
 | Linux, macOS | `~/.local/state/atlasterm/atlasterm.log` |
 | Windows | `%LOCALAPPDATA%\atlasterm\state\atlasterm.log` |
 
-The log never contains your token or your positions, so it can be shared.
+The log never contains your tokens, keys or positions, so it can be shared.
 
-## Token
+## Credentials
 
-**`no Mapbox token file found (looked in: …)`** — create `mapbox.api` in one
-of the listed places (see the README) or pass `--token-file PATH`.
+The header names the map service in use and the state of its credentials:
+`Mapbox ✓`, `HERE …` while they are checked, `TomTom API key rejected`.
 
-**`token file … still contains the example placeholder`** — replace
-`pk.your_mapbox_public_token` with your real token.
+**`no Mapbox token file found (looked in: …)`**, **`no HERE key file
+found`**, **`no TomTom key file found`**, **`no Esri key file found`** —
+create the file of the service in use (`mapbox.api`, `here.api`,
+`tomtom.api`, `arcgis.api`) in one of the listed places (see the README),
+pass `--token-file`, `--here-key-file`, `--tomtom-key-file` or
+`--esri-key-file`, or choose another service with `--service`.
+
+**`… still contains the example placeholder`** — replace the text of the
+example file (`pk.your_mapbox_public_token`, `your_here_api_key`,
+`your_tomtom_api_key`, `your_arcgis_api_key`) with your real token or key.
 
 **`the Mapbox token is malformed`** — the file must contain only the token
 (`pk.` followed by two dot-separated parts). Copy it again from
-<https://account.mapbox.com/access-tokens/>.
+<https://account.mapbox.com/access-tokens/>. **`the HERE API key is
+malformed`**, **`the TomTom API key is malformed`**, **`the Esri API key is
+malformed`** — the file must contain only the key: letters, digits, `-`,
+`_` and `.`, without spaces.
 
-**Header shows `Token rejected`** — Mapbox refused the token (revoked,
-expired, deleted or mistyped). Map tiles and searches fail with
-"Mapbox rejected the access token".
+**Header shows `Mapbox token rejected`** — Mapbox refused the token
+(revoked, expired, deleted or mistyped). Map tiles and searches fail with
+"Mapbox rejected the access token". **`HERE API key rejected`**, **`TomTom
+API key rejected`**, **`Esri API key rejected`** — the same for a key; the
+status line gives the service's own words. ArcGIS keys expire (one year
+after their creation at most): Esri then answers `Invalid Token` or `Token
+Invalid`; create a new key in the ArcGIS Location Platform dashboard.
 
 **`Mapbox denied access … check the token's scopes`** — the token lacks the
 `styles:tiles` scope (map tiles) or has URL restrictions; use a default
-public token or add the scope.
+public token or add the scope. **`HERE denied access … check that this
+service is enabled for the key's app`**, **`TomTom denied access … check
+that this API is enabled for the key and its allowance`**, **`Esri denied
+access … check the privileges of the key`** — the key is valid but may not
+use that service: enable it in the service's console (for Esri, the
+privileges of the API key credentials: basemaps, geocoding, routing,
+elevation), or check the plan's allowance.
 
-**Header shows `Token unverified`** — Mapbox could not be reached at startup;
-everything retries once the network is back.
+**Header shows `… unverified`** — the service could not be reached at
+startup; the check is made again every ten minutes, and everything retries
+once the network is back.
+
+**`No other map service can be used (…)`** in Settings › *Map service* —
+the credentials of the other services were not found or cannot be read;
+the message says why for each.
 
 ## Network and map
 
 **Grey map, header `Network: …` in red** — tiles cannot be downloaded:
 no connection, DNS failure, a firewall or proxy (`HTTPS_PROXY` is honoured),
-or a Mapbox outage. Failed tiles are retried with back-off.
+or an outage of the map service. Failed tiles are retried with back-off.
 
-**`rate limit reached; retry in N s`** — Mapbox throttled the requests;
-AtlasTerm waits as instructed.
+**`rate limit reached; retry in N s`** — the service throttled the
+requests; AtlasTerm waits as instructed.
 
-**`not found: Style not found`** — `map.style` names a style that does not
-exist or is not shared with your account.
+**`not found: Style not found`** — `mapbox.style` (or `graphics_style`)
+names a style that does not exist or is not shared with your account. With
+HERE, TomTom or Esri, an unknown style gives `invalid request` or `not
+found` for every tile: choose one in Settings › *Map style*. **`invalid Esri
+style`** — Esri's styles start with `arcgis/` or `open/`.
 
 **Tiles look stale** — tiles are cached for at most 12 hours. Settings ›
 *Clear cache* removes them.
+
+**The notice on the map changes as I move (HERE)** — HERE asks for the
+suppliers of its data to be credited where their data is shown: the notice
+names those of the area and zoom level in view (`© 2026 HERE, IGN`).
+
+**The map looks different after changing the service** — each service has
+its own data, styles and names; the braille and ASCII maps are drawn the
+same way from each, but what is on them is the service's.
 
 ## Rendering
 
@@ -182,6 +219,20 @@ position of ±200 m or better (not IP-based); press `L` to see the providers.
 macOS has `say`, Windows has its speech service. **`Notifications
 unavailable`** — install `libnotify` (`notify-send`) on Linux, or turn
 notifications off in Settings. Windows has no navigation notifications.
+
+**`Driving (live traffic): live traffic needs the routing of Mapbox, HERE
+or Esri`** — with TomTom, or without credentials, routes come from the
+routing service that needs no key, which knows no traffic: choose
+*Driving*. **`… it needs the credentials of Mapbox, HERE or Esri, or the
+routing service without a key`** (for cycling: *of Mapbox or HERE*) —
+`fallback.routing` is off and the map service gives no routes for that
+mode. **`Esri found no route (…)`** — a stop is too far from any road
+usable in that mode, or no way joins them; Esri's reason follows.
+
+**Routes fail with `rate limit reached` or `service error` (Valhalla)** —
+the public routing server is shared and limited to one request per second;
+wait and ask again, or set `fallback.routing_endpoint` to another Valhalla
+server.
 
 **Public transport: `Transitous found no public transport connection`** —
 Transitous has no timetable for that region or time. **`public transport is

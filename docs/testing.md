@@ -6,11 +6,16 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-The test suite never contacts Mapbox. HTTP is served by
-[wiremock](https://crates.io/crates/wiremock) mock servers on `127.0.0.1`,
-with fixtures in `tests/fixtures/` that are trimmed copies of real API
-responses. Mocks exist only in tests; the production code paths are the ones
-exercised.
+The test suite never contacts a map service, nor the routing and public
+transport services. HTTP is served by
+[wiremock](https://crates.io/crates/wiremock) mock servers on `127.0.0.1`.
+The fixtures in `tests/fixtures/` are trimmed copies of real Mapbox
+responses; the answers of HERE, TomTom and Esri in the tests have the
+shape of the real ones with made-up content, because their terms do not
+allow publishing their data. Mocks exist only in tests; the production code
+paths are the ones exercised. No test reads the credential files of the
+project folder (where `cargo test` runs): the tests that build the
+interface give every service a key file that does not exist.
 
 ## What is covered
 
@@ -19,10 +24,18 @@ exercised.
 | Coordinate parsing, formatting, DMS | `src/utils/coords.rs` |
 | Distances, durations, units, truncation | `src/utils/format.rs` |
 | Geodesic distance, bearing, destination, bounding boxes | `src/utils/geodesy.rs` |
-| Configuration defaults, parsing, validation, round trip, token file lookup | `src/config/mod.rs` |
+| Configuration defaults, parsing, validation, round trip, the services and their styles, files written before 1.0, lookup of the credential files | `src/config/mod.rs` |
 | Token format, redaction, token files | `src/api/mapbox/token.rs` |
+| API keys of HERE, TomTom and Esri: format, files, redaction | `src/api/key.rs` |
 | API response parsing (geocoding, search, directions, tilequery) | `src/api/*/mod.rs` with fixtures |
-| API clients over HTTP, error mapping (401, 403, 404, 429, 5xx), timeouts, invalid JSON, network failure | `tests/api_mock.rs` |
+| Mapbox clients over HTTP, error mapping (401, 403, 404, 429, 5xx), timeouts, invalid JSON, network failure | `tests/api_mock.rs` |
+| HERE: places, addresses, opening hours, routes and maneuvers, flexible polylines, categories, supplier notices by style, zoom and area | `src/api/here/*.rs` |
+| TomTom: places, addresses, opening hours, kinds of places | `src/api/tomtom/*.rs` |
+| Esri: errors in bodies and statuses, notices, places, addresses, kinds of results, telephones, routes and maneuvers, travel modes, categories | `src/api/esri/*.rs` |
+| Elevation read from terrain tiles | `src/api/elevation.rs` |
+| What a vector tile holds at and near a point (HERE, TomTom, Esri): areas the point is in, lines and points within the radius, the nearest locality, the nearest places only, geometry | `src/map/surroundings.rs` |
+| Valhalla: routes, maneuvers, errors | `src/api/valhalla/mod.rs` |
+| HERE, TomTom and Esri over HTTP: check of the key, notices, search, reverse geocoding, businesses by category and by name, routes (Esri's walking mode asked for once), tiles (raster, vector, empty, satellite, high density, the key in a header or the query), elevation, what is near a point from the vector tile under it, error messages (Esri's in bodies of successful answers, never with the key); routes from Valhalla with TomTom, and for cycling with Esri | `tests/services.rs` |
 | Web Mercator projection, tile addressing, wrapping | `src/map/projection.rs` |
 | Viewport, screen/geo conversion, zoom anchoring, fitting | `src/map/viewport.rs` |
 | Tile assembly: 1:1 copy across tile seams, ancestors, wrap, poles, resampling | `src/map/compose.rs` |
@@ -30,7 +43,7 @@ exercised.
 | Tile downloads, validation, deduplication, cache reuse, cancellation, failures | `tests/tiles.rs` |
 | Rasterization, color quantization | `src/map/raster.rs`, `src/map/renderer.rs` |
 | Vector tile decoding (points, lines, polygons, values, malformed data) | `src/map/mvt.rs` |
-| Text maps (braille, ASCII): lines as dots, areas as backgrounds and block characters, routes above roads, the accuracy circle, labels and their placement at the edges, street names along sloping streets, shields, borders, wide characters, road symbols, readable colors | `src/map/textmap.rs` |
+| Text maps (braille, ASCII): lines as dots, areas as backgrounds and block characters, routes above roads, the accuracy circle, labels and their placement at the edges, street names along sloping streets, shields, borders, wide characters, road symbols, readable colors; the tiles of HERE, TomTom and Esri read in their own words; room kept for street names among points of interest | `src/map/textmap.rs` |
 | kitty / iTerm2 / Sixel encoding (decoded back and compared) | `src/map/graphics.rs` |
 | Terminal capability detection, query answers, UTF-8 decoding told by the cursor position, refusal of unsupported protocols (Terminal.app, Linux console, Termux 0.118), renderers offered in the settings | `src/map/caps.rs` |
 | Core Location helper protocol | `src/geolocation/macos.rs` |
@@ -39,9 +52,9 @@ exercised.
 | A precise fix replaces the view chosen for an IP position (unless the map was moved) | `tests/ui.rs` |
 | Map links: geo:, Google (place coordinates, search, directions), Apple, OpenStreetMap; making links; short links by their redirect | `src/links.rs`, `tests/links.rs` |
 | GPX and GeoJSON reading and writing, entities refused | `src/exchange.rs` |
-| Command line: commands, map options refused with a command, commands without a token, favorites round trip, skill install | `src/cli.rs`, `tests/cli.rs` |
+| Command line: commands, map options refused with a command, commands without credentials, favorites round trip, skill install | `src/cli.rs`, `tests/cli.rs` |
 | Commands' text and JSON output (geocoding) | `tests/api_mock.rs` |
-| Transitous: itineraries, departures, request spacing, errors; transit routes and departures as commands and MCP tool | `src/api/transitous/mod.rs`, `tests/transit.rs` |
+| Transitous: itineraries, departures, request spacing, errors; transit routes and departures as commands and MCP tool; routes without credentials through the routing service that needs no key | `src/api/transitous/mod.rs`, `tests/transit.rs` |
 | MCP: handshake, discovery, per-request versions, tool list with and without location, tool calls and errors | `src/mcp.rs` |
 | Navigation: progress, spoken instructions at the right distances, leaving the route, arrival, routes crossing themselves | `src/navigation.rs` |
 | Navigation in the application: start from the planner, instructions, arrival, public transport not rerouted | `tests/navigation.rs` |
@@ -55,7 +68,7 @@ exercised.
 | Business search radius filtering | `src/places/mod.rs`, `tests/api_mock.rs` |
 | Favorites and atomic writes | `src/storage/mod.rs` |
 | Command line: help, version, errors, invalid arguments and tokens | `src/cli.rs`, `tests/cli.rs` |
-| Interface at many terminal sizes (including too small), every view, keyboard, mouse, settings persistence, the braille map without images, the renderers a terminal is offered, redrawing the screen | `tests/ui.rs` |
+| Interface at many terminal sizes (including too small), every view, keyboard, mouse, settings persistence, the braille map without images, the renderers a terminal is offered, redrawing the screen; a change of map service (map, header, notices, About), services without credentials | `tests/ui.rs` |
 
 `tests/live_daemons.rs` contains tests against real gpsd and GeoClue
 daemons. They are ignored by default.
@@ -98,9 +111,13 @@ Things the automated tests cannot see:
   with each renderer (`--renderer kitty|iterm2|sixel|halfblock|braille|ascii`) and
   color depth (`--color truecolor|256|16|none`), pan across tile borders,
   zoom in and out, resize the window, open every view.
-- **Live Mapbox data.** `atlasterm --geocode "Eiffel Tower"` and
-  `atlasterm --reverse-geocode 44.8378,-0.5792` with a real token; in the
-  interface, a search, a business search, a point selection and a route.
+- **Live data of each service.** `atlasterm --geocode "Eiffel Tower"` and
+  `atlasterm --reverse-geocode 44.8378,-0.5792` with real credentials, for
+  each of `--service mapbox`, `here`, `tomtom` and `esri`; in the interface, a
+  search, a business search, a point selection (address, elevation, what
+  is nearby) and a route; the braille map and a map of images at several
+  zoom levels; a change of service in the settings; the notice on the map
+  (HERE's names the suppliers of the area in view).
 - **Location hardware and services.** A GNSS receiver through gpsd and
   directly (NMEA); GeoClue on a desktop; Core Location on macOS (the
   permission dialog on first use, then a fix and its address); Windows

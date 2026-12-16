@@ -3,16 +3,17 @@
 //! departures, links and favorites, as text or JSON.
 
 use crate::api::geocoding::{self, AddressContext};
-use crate::api::mapbox::MapboxClient;
 use crate::api::search::{self, Category, Place, SearchParams};
 use crate::api::transitous::{self, TransitClient};
+use crate::api::valhalla::ValhallaClient;
+use crate::api::{MapService, ServiceKind};
 use crate::cli::{Command, FavoritesAction, SkillAction};
 use crate::config::{Config, paths};
 use crate::exchange::{self, Format, Waypoint};
 use crate::geolocation::ProviderChoice;
 use crate::links::LinkFormat;
 use crate::output::{
-    self, AddressOut, Departures, FavoriteOut, LinkOut, LocationOut, NamedPoint, PlaceOut, Places, RouteOut, Routes,
+    AddressOut, Departures, FavoriteOut, LinkOut, LocationOut, NamedPoint, PlaceOut, Places, RouteOut, Routes,
 };
 use crate::places::{self, PlaceQuery};
 use crate::resolve::{Locator, Resolver};
@@ -45,8 +46,11 @@ pub enum Outcome {
 /// What the commands work with.
 pub struct Context {
     pub config: Config,
-    /// The Mapbox client, or why there is none (no or invalid token).
-    pub mapbox: Result<MapboxClient, String>,
+    /// The client of the map service in use, or why there is none (no or
+    /// invalid credentials).
+    pub service: Result<MapService, String>,
+    /// The routing service that needs no key, unless turned off.
+    pub open_router: Option<ValhallaClient>,
     pub transit: Option<TransitClient>,
     /// Places may be given as `here` (the current position). Off for the
     /// MCP server unless it was started with `--allow-location`.
@@ -54,17 +58,36 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(config: Config, mapbox: Result<MapboxClient, String>) -> Context {
-        let transit = config.transit.client(Duration::from_secs(config.network.timeout_secs));
-        Context { config, mapbox, transit, allow_here: true }
+    pub fn new(config: Config, service: Result<MapService, String>) -> Context {
+        let timeout = Duration::from_secs(config.network.timeout_secs);
+        let transit = config.transit.client(timeout);
+        let open_router = config.fallback.router(timeout);
+        Context { config, service, open_router, transit, allow_here: true }
     }
 
     pub fn timeout(&self) -> Duration {
         Duration::from_secs(self.config.network.timeout_secs)
     }
 
-    pub fn mapbox(&self) -> Result<&MapboxClient, String> {
-        self.mapbox.as_ref().map_err(Clone::clone)
+    pub fn service(&self) -> Result<&MapService, String> {
+        self.service.as_ref().map_err(Clone::clone)
+    }
+
+    /// The map service in use (the configured one, even without its
+    /// credentials).
+    pub fn service_kind(&self) -> ServiceKind {
+        self.service.as_ref().map_or(self.config.map.service, MapService::kind)
+    }
+
+    /// The notice to show with the map service's results.
+    pub fn attribution(&self) -> &'static str {
+        self.service_kind().attribution()
+    }
+
+    /// The services that plan routes, in the order they are asked; `None`
+    /// without any.
+    pub fn planner(&self) -> Option<routing::RoutePlanner> {
+        routing::planner(self.service.as_ref().ok().cloned(), self.open_router.clone(), self.transit.clone())
     }
 
     pub fn transit(&self) -> Result<&TransitClient, String> {
@@ -72,7 +95,7 @@ impl Context {
     }
 
     fn language(&self) -> &str {
-        &self.config.mapbox.language
+        &self.config.map.language
     }
 
     fn units(&self) -> Units {
@@ -81,7 +104,14 @@ impl Context {
 
     /// Resolves places, with `here` allowed when `locate` is given.
     pub fn resolver<'a>(&'a self, near: Option<LatLon>, locate: Option<Locator<'a>>) -> Resolver<'a> {
-        Resolver { mapbox: self.mapbox.as_ref().ok(), language: self.language(), timeout: self.timeout(), near, locate }
+        Resolver {
+            service: self.service.as_ref().ok(),
+            needs: self.service_kind(),
+            language: self.language(),
+            timeout: self.timeout(),
+            near,
+            locate,
+        }
     }
 }
 
@@ -175,10 +205,9 @@ pub async fn geocode(
 ) -> Result<Outcome, String> {
     let params =
         SearchParams { proximity: near, bbox: None, limit, types: None, poi_category: None, language: ctx.language() };
-    let places = search::forward(ctx.mapbox()?, query, &params).await.map_err(|e| e.to_string())?;
+    let places = search::forward(ctx.service()?, query, &params).await.map_err(|e| e.to_string())?;
     if json {
-        let list =
-            Places { places: places.iter().map(PlaceOut::from).collect(), attribution: output::MAPBOX_ATTRIBUTION };
+        let list = Places { places: places.iter().map(PlaceOut::from).collect(), attribution: ctx.attribution() };
         print_json(out, &list)?;
     } else {
         if places.is_empty() {
@@ -187,21 +216,22 @@ pub async fn geocode(
         for (i, place) in places.iter().enumerate() {
             write_place(out, i + 1, place).map_err(io)?;
         }
-        writeln!(out, "\n{}", output::MAPBOX_ATTRIBUTION).map_err(io)?;
+        writeln!(out, "\n{}", ctx.attribution()).map_err(io)?;
     }
     Ok(found(!places.is_empty()))
 }
 
 pub async fn reverse(ctx: &Context, point: LatLon, json: bool, out: &mut dyn Write) -> Result<Outcome, String> {
-    let result = geocoding::reverse(ctx.mapbox()?, point, ctx.language()).await.map_err(|e| e.to_string())?;
+    let result = geocoding::reverse(ctx.service()?, point, ctx.language()).await.map_err(|e| e.to_string())?;
     if json {
-        print_json(out, &AddressOut::new(point, &result))?;
+        print_json(out, &AddressOut::new(point, &result, ctx.attribution()))?;
         return Ok(found(result.best().is_some()));
     }
     writeln!(out, "Reverse geocoding of {} ({})", point.to_decimal_string(), point.to_hemisphere_string())
         .map_err(io)?;
     let Some(best) = result.best() else {
-        writeln!(out, "No address found: Mapbox has no result at this location.").map_err(io)?;
+        writeln!(out, "No address found: {} has no result at this location.", ctx.service_kind().label())
+            .map_err(io)?;
         return Ok(Outcome::NotFound);
     };
     let c = &best.context;
@@ -233,7 +263,7 @@ pub async fn reverse(ctx: &Context, point: LatLon, json: bool, out: &mut dyn Wri
     writeln!(out, "{:<13} {precision}", "Matched").map_err(io)?;
     let types: Vec<&str> = result.features.iter().map(|f| f.feature_type.as_str()).collect();
     writeln!(out, "{:<13} {}", "Levels", types.join(", ")).map_err(io)?;
-    writeln!(out, "\n{}", output::MAPBOX_ATTRIBUTION).map_err(io)?;
+    writeln!(out, "\n{}", ctx.attribution()).map_err(io)?;
     Ok(Outcome::Found)
 }
 
@@ -260,7 +290,7 @@ pub async fn locate(
     let mut result = LocationOut::from(&fix);
     if address {
         let reverse =
-            geocoding::reverse(ctx.mapbox()?, fix.position, ctx.language()).await.map_err(|e| e.to_string())?;
+            geocoding::reverse(ctx.service()?, fix.position, ctx.language()).await.map_err(|e| e.to_string())?;
         result.address = reverse.label();
     }
     if json {
@@ -349,8 +379,11 @@ pub async fn plan_routes(
     mode: TravelMode,
     alternatives: bool,
 ) -> Result<routing::RoutePlan, String> {
-    let planner = routing::planner(ctx.mapbox.as_ref().ok().cloned(), ctx.transit.clone())
-        .ok_or_else(|| "no routing service: add a Mapbox token or enable public transport".to_owned())?;
+    let planner = ctx.planner().ok_or_else(|| {
+        "no routing service: add the credentials of Mapbox, HERE or Esri, or turn on the routing without a key \
+         (fallback.routing) or public transport (transit.enabled)"
+            .to_owned()
+    })?;
     let request = RouteRequest {
         origin: LatLon { lat: origin.position.lat, lon: origin.position.lon },
         destination: LatLon { lat: destination.position.lat, lon: destination.position.lon },
@@ -359,7 +392,7 @@ pub async fn plan_routes(
         language: ctx.language().to_owned(),
         units: ctx.units(),
     };
-    planner.plan(&request).await.map_err(|e| match (&e, ctx.mapbox.as_ref().err()) {
+    planner.plan(&request).await.map_err(|e| match (&e, ctx.service.as_ref().err()) {
         (routing::RoutingError::Unsupported { .. }, Some(token)) if mode != TravelMode::Transit => {
             format!("{e} ({token})")
         }
@@ -377,8 +410,8 @@ async fn plan_and_print(
     out: &mut dyn Write,
 ) -> Result<Outcome, String> {
     let plan = plan_routes(ctx, &origin, &destination, mode, alternatives).await?;
-    let attribution = if mode == TravelMode::Transit { transitous::ATTRIBUTION } else { output::MAPBOX_ATTRIBUTION };
-    let notices: Vec<String> = plan.notices.iter().filter(|n| n.as_str() != transitous::ATTRIBUTION).cloned().collect();
+    let attribution = plan.attribution;
+    let notices = plan.notices.clone();
     if json {
         let routes = Routes {
             from: origin,
@@ -415,7 +448,7 @@ pub async fn places(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Outcome, String> {
-    let client = ctx.mapbox()?;
+    let client = ctx.service()?;
     let locator = here_locator(ctx);
     let center =
         ctx.resolver(None, locator.as_deref()).resolve(near).await.map_err(|e| format!("search center: {e}"))?;
@@ -430,10 +463,7 @@ pub async fn places(
     let results = places::search_places(client, &query).await.map_err(|e| e.to_string())?;
     let hits: Vec<_> = results.hits.iter().take(usize::from(limit)).collect();
     if json {
-        let list = Places {
-            places: hits.iter().map(|h| PlaceOut::from(*h)).collect(),
-            attribution: output::MAPBOX_ATTRIBUTION,
-        };
+        let list = Places { places: hits.iter().map(|h| PlaceOut::from(*h)).collect(), attribution: ctx.attribution() };
         print_json(out, &list)?;
         return Ok(found(!hits.is_empty()));
     }
@@ -460,12 +490,12 @@ pub async fn places(
             writeln!(out, "    Phone: {phone}").map_err(io)?;
         }
     }
-    writeln!(out, "\n{}", output::MAPBOX_ATTRIBUTION).map_err(io)?;
+    writeln!(out, "\n{}", ctx.attribution()).map_err(io)?;
     Ok(found(!hits.is_empty()))
 }
 
 pub async fn categories(ctx: &Context, json: bool, out: &mut dyn Write) -> Result<Outcome, String> {
-    let list = search::list_categories(ctx.mapbox()?, ctx.language()).await.map_err(|e| e.to_string())?;
+    let list = search::list_categories(ctx.service()?, ctx.language()).await.map_err(|e| e.to_string())?;
     if json {
         #[derive(Serialize)]
         struct Out<'a> {
@@ -476,7 +506,12 @@ pub async fn categories(ctx: &Context, json: bool, out: &mut dyn Write) -> Resul
         print_json(out, &items)?;
     } else {
         for c in &list {
-            writeln!(out, "{:<32} {}", c.id, c.name).map_err(io)?;
+            // Esri's categories are known by their names alone.
+            if c.id == c.name {
+                writeln!(out, "{}", c.id).map_err(io)?;
+            } else {
+                writeln!(out, "{:<32} {}", c.id, c.name).map_err(io)?;
+            }
         }
     }
     Ok(found(!list.is_empty()))

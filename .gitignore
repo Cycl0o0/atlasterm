@@ -1,10 +1,9 @@
 # Build output
 /target/
 
-# Mapbox credentials: never commit real tokens
-mapbox.api
+# Credentials of the map services (mapbox.api, here.api, tomtom.api, arcgis.api):
+# never commit real tokens or keys
 *.api
-!mapbox.api.example
 
 # Local configuration, logs and caches
 /.atlasterm/

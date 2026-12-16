@@ -37,6 +37,7 @@ async fn server() -> MockServer {
 fn context(server: &MockServer) -> Context {
     let mut config = Config::default();
     config.transit.endpoint = server.uri();
+    config.fallback.routing_endpoint = server.uri();
     // No Mapbox token: public transport does not need one.
     Context::new(config, Err("no Mapbox token file found".into()))
 }
@@ -98,11 +99,48 @@ async fn commands_and_mcp_tool() {
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("Tram D") && text.contains("Gare Saint-Jean → Place de la Bourse"), "{text}");
 
-    // Driving needs Mapbox, and says so.
+    // Driving without a map service: the routing service that needs no key
+    // answers (a made-up route here).
+    Mock::given(wiremock::matchers::method("POST"))
+        .and(path("/route"))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({"costing": "auto", "units": "kilometers"})))
+        .and(wiremock::matchers::header("X-Client-Id", "atlasterm"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "trip": {"units": "kilometers", "language": "en-US", "status": 0, "summary": {"time": 300.0, "length": 2.5},
+                "legs": [{"shape": "_izlhA~rlgdF_{geC~ywl@", "summary": {"time": 300.0, "length": 2.5}, "maneuvers": [
+                    {"type": 1, "instruction": "Drive north on Example Street.", "street_names": ["Example Street"],
+                     "time": 300.0, "length": 2.5, "begin_shape_index": 0, "end_shape_index": 1, "travel_mode": "drive"},
+                    {"type": 4, "instruction": "You have arrived.", "time": 0.0, "length": 0.0,
+                     "begin_shape_index": 1, "end_shape_index": 1, "travel_mode": "drive"}]}]}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
     let mut out = Vec::new();
-    let err = commands::route(&ctx, "44.8256,-0.556", "44.8411,-0.5704", TravelMode::Driving, false, true, &mut out)
+    commands::route(&ctx, "44.8256,-0.556", "44.8411,-0.5704", TravelMode::Driving, false, true, &mut out)
         .await
-        .unwrap_err();
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let route = &json["routes"][0];
+    assert_eq!((route["mode"].as_str(), route["provider"].as_str()), (Some("driving"), Some("Valhalla")));
+    assert_eq!(route["distance_m"], 2500.0);
+    assert!(json["attribution"].as_str().unwrap().contains("OpenStreetMap"));
+    // It has no live traffic, and says what would.
+    let mut out = Vec::new();
+    let err =
+        commands::route(&ctx, "44.8256,-0.556", "44.8411,-0.5704", TravelMode::DrivingTraffic, false, true, &mut out)
+            .await
+            .unwrap_err();
+    assert!(err.contains("live traffic needs") && err.contains("Mapbox token"), "{err}");
+    // Turned off, driving needs the map service, and says so.
+    let mut config = ctx.config.clone();
+    config.fallback.routing = false;
+    let without = Context::new(config, Err("no Mapbox token file found".into()));
+    let mut out = Vec::new();
+    let err =
+        commands::route(&without, "44.8256,-0.556", "44.8411,-0.5704", TravelMode::Driving, false, true, &mut out)
+            .await
+            .unwrap_err();
     assert!(err.contains("Mapbox token"), "{err}");
 
     let mut out = Vec::new();

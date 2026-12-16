@@ -2,19 +2,21 @@
 
 **A terminal-based interactive mapping and navigation application.**
 
-AtlasTerm renders real Mapbox maps inside your terminal and adds place
-search, reverse geocoding, business discovery, routing, favorites and live
-positioning from GPS receivers or the operating system's location service.
+AtlasTerm renders real maps inside your terminal, from the map service you
+choose (Mapbox, HERE, TomTom or Esri), and adds place search, reverse geocoding,
+business discovery, routing, turn-by-turn navigation, public transport,
+favorites and live positioning from GPS receivers or the operating system's
+location service.
 
 - Author: **Cycl0o0**
 - License: [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`)
 - Source: <https://github.com/Cycl0o0/atlasterm>
 
 ```
- AtlasTerm │ 44.83780°N 0.57920°W │ z15.0 │ gpsd 3D fix ±4 m │ Tiles ✓ │ Token ✓
+ AtlasTerm │ 44.83780°N 0.57920°W │ z15.0 │ gpsd 3D fix ±4 m │ Tiles ✓ │ Mapbox ✓
 ╭ Map · streets-v12 · kitty graphics · N↑ ─────────────╮╭ Route planner ───────────────────╮
 │                                                      ││ From  Place de la Bourse          │
-│              (Mapbox map rendered here)              ││ To    Remparts Café               │
+│                 (map rendered here)                  ││ To    Remparts Café               │
 │                                                      ││ Mode  ◂ Walking ▸                 │
 │                                                      ││ 1.2 km · 15 min · arrive 09:42    │
 ╰ ├────────┤ 200 m ─────── © Mapbox © OpenStreetMap ───╯╰───────────────────────────────────╯
@@ -25,7 +27,7 @@ positioning from GPS receivers or the operating system's location service.
 
 - [Features](#features)
 - [Installation](#installation)
-- [Mapbox access token](#mapbox-access-token)
+- [Map services and credentials](#map-services-and-credentials)
 - [Quick start](#quick-start)
 - [Using AtlasTerm](#using-atlasterm)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -42,14 +44,27 @@ positioning from GPS receivers or the operating system's location service.
 
 ## Features
 
+**Four map services**
+- Maps, search, addresses, businesses and routes come from **Mapbox**,
+  **HERE**, **TomTom** or **Esri** (ArcGIS Location Platform): each needs
+  its own key, and you choose one in the settings, in the configuration or
+  with `--service`, and can change while the map is open. See
+  [Map services and credentials](#map-services-and-credentials).
+- What a service lacks comes from services that need no key: public
+  transport from Transitous, and routes from a public Valhalla server
+  where the map service's routing is not used (TomTom), has no such mode
+  (cycling with Esri), or no key is present.
+
 **Interactive map**
-- In terminals that display images: real raster tiles from the Mapbox
-  Static Tiles API, assembled seamlessly (tiles are sampled in one global
-  pixel space, so there are no gaps or seams between them) and drawn at full
-  pixel resolution with the kitty graphics protocol, iTerm2 inline images or
+- In terminals that display images: real raster tiles of the service
+  (Mapbox Static Tiles, HERE Raster Tile API, TomTom Orbis raster tiles,
+  Esri Static Basemap Tiles and World Imagery),
+  assembled seamlessly (tiles are sampled in one global pixel space, so
+  there are no gaps or seams between them) and drawn at full pixel
+  resolution with the kitty graphics protocol, iTerm2 inline images or
   Sixel.
-- Everywhere else: a text map drawn from Mapbox vector tiles. With braille
-  characters, every cell holds 2×4 dots: roads, railways, paths, rivers and
+- Everywhere else: a text map drawn from the service's vector tiles. With
+  braille characters, every cell holds 2×4 dots: roads, railways, paths, rivers and
   borders are fine lines colored by class, water, woods, parks and buildings
   are background colors, and the names of places, waters, streets, stations
   and points of interest are written as real text, with road numbers as
@@ -59,11 +74,12 @@ positioning from GPS receivers or the operating system's location service.
   character cell) in 24-bit, 256 or 16 colors.
 - Panning (arrow keys or mouse drag), zooming (keys, mouse wheel at the
   cursor), window resizing, north-up orientation, scale bar, zoom level,
-  center coordinates and Mapbox/OpenStreetMap attribution on screen.
+  center coordinates and the service's notice on screen (with the data
+  suppliers HERE credits for the area in view, and those Esri names).
 - While a tile loads, its already-loaded parent tile is shown enlarged
   instead of a blank square.
-- Tile cache on disk (bounded size, expiry that honours Mapbox's cache
-  headers), in-memory cache, request deduplication, at most eight concurrent
+- Tile cache on disk (bounded size, expiry that honours the services'
+  cache headers), in-memory cache, request deduplication, at most eight concurrent
   downloads, cancellation of downloads for tiles that left the view, and
   retries with back-off.
 
@@ -78,27 +94,34 @@ positioning from GPS receivers or the operating system's location service.
 **Point selection**
 - Pick any point with the crosshair (`P`) or a mouse click. The information
   panel shows latitude/longitude (decimal and DMS), the resolved address,
-  city, region, country, nearby map features (roads, places, buildings, land
-  use) and metadata: approximate elevation from terrain contours, distance
-  and bearing from your position, Web Mercator coordinates and the tile
-  address.
+  city, region, country, what the point is in and what is within 60 m
+  (land use or cover, water, the building, roads, waterways, places and
+  stops, and the nearest named locality: from Mapbox's Tilequery, or read
+  from the vector tile under the point with the other services, with the
+  places HERE's and Esri's searches find) and metadata: approximate
+  elevation (from terrain contours with Mapbox, from the terrain tiles of
+  HERE and TomTom, from Esri's elevation service), distance and bearing
+  from your position, Web Mercator coordinates and the tile address.
 - Copy the coordinates or the address, set the point as route origin or
   destination, save it as a favorite, or remove the marker.
 
 **Places and businesses**
-- Search businesses by name, by category (the full Mapbox category list,
-  filterable), or both, around your position, the selected point or the map
-  center, within a radius from 250 m to 50 km.
+- Search businesses by name, by category (the service's full category
+  list, filterable), or both, around your position, the selected point or
+  the map center, within a radius from 250 m to 50 km.
 - Results show name, distance and direction, address, coordinates,
   categories, phone, website, e-mail, rating, price level, opening hours and
-  other attributes **when Mapbox provides them**; missing fields are shown as
-  "not provided by Mapbox", distinct from data such as a day marked closed.
+  other attributes **when the service provides them**; missing fields are
+  shown as "not provided", distinct from data such as a day marked closed.
 
 **Routing**
 - Driving, driving with live traffic, walking and cycling through the
-  Mapbox Directions API, with distance, duration, arrival time, the route
-  drawn on the map, alternatives (when Mapbox returns them), and every
-  maneuver with its instruction and distance.
+  Mapbox Directions API or HERE Routing, and driving (with live traffic)
+  and walking through ArcGIS Routing (Esri), with distance, duration,
+  arrival time, the route drawn on the map, alternatives (when the service
+  returns them), and every maneuver with its instruction and distance. With
+  TomTom, or without any key, driving, walking and cycling routes come from
+  a public Valhalla server (no live traffic); with Esri, cycling routes do.
 - Origin and destination from your position, the selected point, the map
   center, a favorite, a search result or a typed address. Changing an end
   recalculates the route.
@@ -109,7 +132,7 @@ positioning from GPS receivers or the operating system's location service.
   departures near any point (`t` in the information view).
 - Turn-by-turn navigation (`n` in the route planner): the next maneuver and
   its distance, the one after, remaining distance, time and arrival, spoken
-  instructions in your language (Mapbox voice instructions, read by the
+  instructions in your language (the service's instructions, read by the
   system's speech: `termux-tts-speak`, `say`, `spd-say`/`espeak`, Windows
   speech) and a system notification with the next instruction; the route is
   recalculated when you leave it (not for public transport).
@@ -180,7 +203,7 @@ and put the binary on the `PATH`:
 ```sh
 tar -xzf atlasterm-v*-aarch64-linux-android.tar.gz
 mv atlasterm-v*-aarch64-linux-android/atlasterm "$PREFIX/bin/"
-mkdir -p ~/.config/atlasterm   # put mapbox.api here
+mkdir -p ~/.config/atlasterm   # put mapbox.api (or here.api, tomtom.api) here
 ```
 
 For your position, install the Termux:API app (from the same source as
@@ -206,52 +229,121 @@ cargo build --release
 cargo install --path .
 ```
 
-## Mapbox access token
+## Map services and credentials
 
-AtlasTerm uses Mapbox web services and needs a **public** access token.
+AtlasTerm draws its maps and answers searches with one map service at a
+time. Each needs its own credentials, in a small file; you only need those
+of the service you use.
 
-1. Create a free account at <https://account.mapbox.com/>.
-2. On the [Access tokens](https://account.mapbox.com/access-tokens/) page,
-   use the default public token or create one. It needs the public scope
-   `styles:tiles` (Static Tiles); default public tokens have all public
-   scopes. Geocoding, Search Box, Directions and Tilequery need no specific
-   scope.
-3. Put the token (it starts with `pk.`) in a file named `mapbox.api`:
+| | Mapbox | HERE | TomTom | Esri |
+|---|---|---|---|---|
+| Credentials file | `mapbox.api` (access token) | `here.api` (API key) | `tomtom.api` (API key) | `arcgis.api` (API key) |
+| Maps as images | Static Tiles, 10 preset styles and your own | Raster Tile API, 9 styles | Orbis raster tiles: light, dark, satellite | Static Basemap Tiles, 19 styles, and World Imagery |
+| Text maps (braille, ASCII) | Mapbox Streets vector tiles | HERE vector tiles | Orbis vector tiles | World Basemap v2 vector tiles |
+| Search and addresses | Search Box, Geocoding | Geocoding & Search | Orbis Places Search, Reverse Geocoding | ArcGIS Geocoding |
+| Businesses by category | yes | yes (ids such as `100-1000`) | yes (ids such as `pharmacy`) | yes (names such as `Pharmacy`) |
+| Routes: driving, walking, cycling | Mapbox Directions | HERE Routing | a Valhalla server, no key (TomTom's routing is not used) | ArcGIS Routing; cycling from a Valhalla server, no key |
+| Routes with live traffic | yes | yes | no | yes |
+| Public transport | Transitous, no key | Transitous, no key | Transitous, no key | Transitous, no key |
+| Elevation of a point | between two terrain contours | from the terrain model | from the terrain model | from the elevation service |
+| What is at and near a point | Tilequery: land use, buildings, roads, places | its map data, and the places of its search | its map data, places included | its map data, and the places of its geocoder |
+| Notice on the map | © Mapbox © OpenStreetMap | © HERE and the suppliers of the area in view | the caption of TomTom's Copyrights API | Powered by Esri, and the sources Esri names |
+
+Choose the service in the Settings view (*Map service*, which steps through
+the services whose credentials are found), with `map.service` in the
+configuration file, or for one session with `--service mapbox|here|tomtom|esri`.
+Mapbox is the default. When the configured service has no usable
+credentials and another one has, AtlasTerm uses that one for the session
+and says so; a service named with `--service` is never replaced.
+
+**Mapbox.** Create a free account at <https://account.mapbox.com/>. On the
+[Access tokens](https://account.mapbox.com/access-tokens/) page, use the
+default public token or create one; it needs the public scope `styles:tiles`
+(default public tokens have all public scopes). Secret (`sk.`) tokens work
+but trigger a warning: use a public token.
+
+**HERE.** Create an account at <https://platform.here.com/> (new accounts
+must give a payment method), then in *Access Manager* register an app and
+create an API key for it. The key is used for the Raster Tile, Vector Tile,
+Geocoding & Search and Routing services.
+
+**TomTom.** Register at <https://my.tomtom.com/>; a first API key is
+created with the account. The key is used for the Orbis Maps APIs: Map
+Display, Places Search and Reverse Geocoding.
+
+**Esri.** Create an ArcGIS Location Platform account at
+<https://location.arcgis.com/>, then in the developer dashboard create API
+key credentials with the privileges for the basemap styles and static
+basemap tiles, geocoding (not stored), routing and elevation, and copy the
+key. ArcGIS keys expire, one year after their creation at most: when Esri
+rejects the key (`Token Invalid`), create a new one and put it in the file.
+
+Put the token or key in its file:
 
 ```sh
-echo 'pk.your_token_here' > mapbox.api
+echo 'pk.your_token_here' > mapbox.api     # or here.api, tomtom.api, arcgis.api
 chmod 600 mapbox.api
 ```
 
-AtlasTerm looks for the token file in this order:
+AtlasTerm looks for the file of the service in use in this order:
 
-1. the path given with `--token-file`;
-2. `mapbox.token_file` in the configuration file (relative paths are
-   resolved against the configuration directory);
-3. `./mapbox.api` in the current directory;
-4. `mapbox.api` in the configuration directory
+1. the path given with `--token-file` (Mapbox), `--here-key-file`,
+   `--tomtom-key-file` or `--esri-key-file`;
+2. `mapbox.token_file`, `here.key_file`, `tomtom.key_file` or
+   `esri.key_file` in the configuration file (relative paths are resolved
+   against the configuration directory);
+3. the file in the current directory (`./mapbox.api`, `./here.api`,
+   `./tomtom.api`, `./arcgis.api`);
+4. the file in the configuration directory
    (`~/.config/atlasterm/mapbox.api`, or `%APPDATA%\atlasterm\mapbox.api`).
 
-The file contains the token on its first line; blank lines and lines
-starting with `#` are ignored. `mapbox.api.example` shows the format, and
-`mapbox.api` is listed in `.gitignore`: never commit a real token.
+The file contains the token or key on its first line; blank lines and lines
+starting with `#` are ignored. `mapbox.api.example`, `here.api.example`,
+`tomtom.api.example` and `arcgis.api.example` show the format, and `*.api`
+files are listed in `.gitignore`: never commit real credentials.
 
-The token's format is checked before any request, and it is verified with
-the Mapbox Tokens API at startup (the header shows `Token ✓`, `Token
-rejected` or `Token unverified` when offline). Logs and screens only ever
-show a redacted form (`pk.…AbCd`). Secret (`sk.`) tokens work but trigger a
-warning: use a public token. Restricting the token to specific URLs is not
-possible for a terminal application, so keep the file private.
+The form of the credentials is checked before any request, and the service
+is asked whether it accepts them at startup (the header shows `Mapbox ✓`,
+`HERE API key rejected`, `TomTom API key unverified` when offline…). Logs and
+screens only ever show a shortened form (`pk.…AbCd`). The keys travel over
+HTTPS only: Mapbox's token and HERE's key as a query parameter (never
+logged), TomTom's and Esri's in a request header (Esri's two tile servers
+take it only as a query parameter). Restricting a key to specific URLs is
+not possible for a terminal application, so keep the files private.
 
-Mapbox bills usage beyond its free tiers; see <https://www.mapbox.com/pricing>.
-AtlasTerm uses 512-pixel tiles (four times fewer requests than 256-pixel
-tiles) and caches them.
+Each service bills usage beyond its free allowance; see
+<https://www.mapbox.com/pricing>, <https://www.here.com/get-started/pricing>,
+<https://docs.tomtom.com/pricing> and <https://location.arcgis.com/pricing/>.
+AtlasTerm keeps the number of requests low: large tiles (512 pixels with
+Mapbox, HERE and Esri, a quarter of the requests of 256-pixel tiles), a tile
+cache, and no request that you did not cause.
+
+Each service has its own terms, which bind you as the holder of the key.
+Four points matter with AtlasTerm, which is why they are written here:
+
+- **HERE** does not allow its results to be used "in connection with" an
+  artificial intelligence system without its permission. The MCP server and
+  the agent skill work with HERE; using them that way is your decision and
+  needs HERE's agreement.
+- **TomTom** leaves real-time turn-by-turn guidance out of its licence
+  unless agreed in writing, and expects business use of its keys.
+  AtlasTerm takes no routes from TomTom; ask TomTom before using navigation
+  on its maps.
+- **Esri**'s product terms (E300, footnote 5) exclude applications aimed at
+  consumers for real-time routing or navigation. Navigation works with
+  ArcGIS Routing; using it is your decision as the holder of the key. Its
+  geocoding results are asked for display, not storage, and AtlasTerm keeps
+  none (favorites hold only the name you choose and the coordinates).
+- **No service allows keeping its map** beyond what its cache headers say
+  (12 to 24 hours): there is no offline map. HERE's satellite images and
+  Esri's imagery are never kept.
 
 ## Quick start
 
 ```sh
 atlasterm                                   # start; centers on your position when known
 atlasterm --location 44.8378,-0.5792        # start somewhere specific
+atlasterm --service here                    # with another map service, for this session
 atlasterm --search "Bordeaux Saint-Jean"    # start with a search
 atlasterm --geocode "Eiffel Tower"          # print search results and exit
 atlasterm --reverse-geocode 44.8378,-0.5792 # print the address at a point and exit
@@ -261,8 +353,8 @@ Inside the application press `?` for help and `q` to quit.
 
 ## Using AtlasTerm
 
-The screen has a header (center, zoom, position source, tile and token
-status), the map on the left, an information panel on the right (below the
+The screen has a header (center, zoom, position source, tiles, and the map
+service with the state of its credentials), the map on the left, an information panel on the right (below the
 map on terminals narrower than 100 columns), a status line and a footer
 whose items can be clicked. `Tab` moves the keyboard focus between the map
 (arrows pan) and the panel (arrows move in lists); the focused box has a
@@ -276,7 +368,7 @@ green border.
 | Route planner | `R` | Origin, destination, travel mode, routes and steps |
 | Location & GPS | `L` | Current fix, accuracy, source, provider status |
 | Favorites | `F` | Saved places |
-| Settings | `,` | Style, renderer, colors, units, providers… (saved) |
+| Settings | `,` | Map service, style, renderer, colors, units, providers… (saved) |
 | Help | `?` | Keyboard reference |
 | About | `A` | Version, author, license, attributions |
 
@@ -341,7 +433,7 @@ Commands:
   locate      Print the current position
   route       Plan a route between two places
   places      Find businesses and places around a point
-  categories  List the Mapbox place categories usable with `places --category`
+  categories  List the map service's place categories usable with `places --category`
   departures  Next public transport departures near a stop or point (Transitous)
   link        Read a map link (or LAT,LON) and print links to it for other map apps
   favorites   List, export or import favorites
@@ -350,7 +442,11 @@ Commands:
 
 Map options:
   --config <PATH>              Configuration file [default: ~/.config/atlasterm/config.toml]
+  --service <NAME>             Map service: mapbox, here, tomtom, esri
   --token-file <PATH>          File holding the Mapbox access token
+  --here-key-file <PATH>       File holding the HERE API key
+  --tomtom-key-file <PATH>     File holding the TomTom API key
+  --esri-key-file <PATH>       File holding the Esri (ArcGIS Location Platform) API key
   --location <LAT,LON>         Start centered on this position, e.g. 44.8378,-0.5792
   --zoom <LEVEL>               Start at this zoom level (0-22)
   --search <QUERY>             Open the interactive search with this query
@@ -360,7 +456,7 @@ Map options:
   --limit <N>                  Number of results printed by --geocode (1-10) [default: 5]
   --renderer <NAME>            Map renderer: auto, kitty, iterm2, sixel, halfblock, braille, ascii
   --color <DEPTH>              Color depth: auto, truecolor, 256, 16, none
-  --style <STYLE>              Mapbox style as owner/style_id, e.g. mapbox/dark-v11
+  --style <STYLE>              Map style of the service, e.g. mapbox/dark-v11, explore.night, street-dark, arcgis/streets
   --provider <NAME>            Position provider: auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual, none
 ```
 
@@ -368,6 +464,7 @@ Examples:
 
 ```sh
 atlasterm route "Gare Saint-Jean, Bordeaux" here --mode transit
+atlasterm --service tomtom geocode "Place de la Bourse, Bordeaux"
 atlasterm places boulangerie --near 44.8378,-0.5792 --radius 500 --json
 atlasterm departures "Place de la Bourse, Bordeaux"
 atlasterm link "https://maps.app.goo.gl/…" --format openstreetmap
@@ -376,17 +473,21 @@ atlasterm "geo:44.8378,-0.5792?z=16"
 ```
 
 - Places (`route`, `places --near`, `departures`) are `LAT,LON`, `here`
-  (your position), a map link, or a name searched with Mapbox.
+  (your position), a map link, or a name searched with the map service.
+- `--service` and the three options naming a credentials file work with
+  every command. Categories belong to a service: `places --category` takes
+  an id listed by `categories` for the service in use, or a name.
 - Each command prints text, or one JSON document with `--json`; the formats
   are described in [skills/atlasterm/references/json-output.md](skills/atlasterm/references/json-output.md).
 - Commands that only use public transport, links, favorites or your
-  position work without a Mapbox token.
+  position work without any credentials, and so does `route` between
+  coordinates (through the routing service that needs no key).
 - Negative coordinates work as written (`--location -33.8688,151.2093`).
 - `--renderer`, `--color`, `--style` and `--provider` apply to this session
   only; they are not written to the configuration file, and are refused
   with a command.
-- Exit status: `0` success, `1` nothing found, `2` configuration, token or
-  other error.
+- Exit status: `0` success, `1` nothing found, `2` configuration,
+  credentials or other error.
 
 ## Map rendering
 
@@ -439,14 +540,17 @@ Zoom levels use the standard web map convention (OpenStreetMap, Leaflet):
 zoom 0 shows the world in 256 pixels. In half-block mode one map pixel is
 half a cell, so the map is shown at its native tile resolution (sharp, and
 labels stay legible but large); zoom out to see a wider area. With terminal
-graphics the map is drawn at the terminal's pixel resolution, using @2x tiles
-on high-density displays.
+graphics the map is drawn at the terminal's pixel resolution, using the
+service's tiles of twice the density on high-density displays.
 
 The braille and ASCII maps are not made from raster tiles, whose labels and
-icons become noise when shown with characters. They are drawn from Mapbox
-Streets vector tiles (the Vector Tiles API), with eight map pixels per
-character column, so that a screen shows eight times the width of a
-half-block map and names have their usual size on it:
+icons become noise when shown with characters. They are drawn from the
+vector tiles of the service in use (Mapbox Streets, HERE's vector tiles,
+TomTom's Orbis tiles or Esri's World Basemap v2: each is read in its own
+words and drawn the same way), with eight map pixels per character column,
+so that a screen shows
+eight times the width of a half-block map and names have their usual size
+on it:
 
 - lines by class and color: motorways (from any zoom, wide from zoom 12),
   trunk roads (from zoom 7 on the braille map), primary roads (9),
@@ -462,23 +566,33 @@ half-block map and names have their usual size on it:
   lakes, peaks, airports (their code from afar), stations and stops,
   points of interest in the color of their kind, road numbers as shields
   in their road sign's colors, and street names written along the streets.
+  The most important points of interest are named first, then the streets,
+  then the other points where room is left.
 
-Names follow the configured language (`mapbox.language`) and are folded to
+Names follow the configured language (`map.language`) and are folded to
 plain ASCII when the terminal has no Unicode. Routes, public transport lines,
 tracks and the circle of the position's accuracy are drawn as lines of the
 same map.
 
-Styles: maps drawn with terminal graphics (kitty, iTerm2, Sixel) use
-`map.graphics_style`, by default **Mapbox Standard** (`mapbox/standard`),
-whose fine details need full resolution; maps drawn with half blocks use
-`map.style`, by default `mapbox/streets-v12`, whose bold roads stay legible
-at two pixels per character. AtlasTerm switches between them with the
-renderer; both are set in the Settings view. The braille and ASCII maps
-have their own colors and use no style. Presets: `mapbox/standard`,
-`standard-satellite`, `streets-v12`, `outdoors-v12`, `light-v11`,
-`dark-v11`, `satellite-streets-v12`, `satellite-v9`, `navigation-day-v1`,
-`navigation-night-v1`, or any style of your account (`username/style_id`).
-`--style` sets one style for the session, whatever the renderer.
+Styles: each service has two, in its section of the configuration: maps
+drawn with terminal graphics (kitty, iTerm2, Sixel) use `graphics_style`,
+and maps drawn with half blocks use `style`. AtlasTerm switches between
+them with the renderer; both are set in the Settings view, which lists the
+styles of the service in use. The braille and ASCII maps have their own
+colors and use no style. `--style` sets one style for the session, whatever
+the renderer.
+
+| Service | Defaults | Styles |
+|---|---|---|
+| Mapbox (`[mapbox]`) | `mapbox/standard` for graphics, whose fine details need full resolution; `mapbox/streets-v12` for half blocks, whose bold roads stay legible at two pixels per character | `mapbox/standard`, `standard-satellite`, `streets-v12`, `outdoors-v12`, `light-v11`, `dark-v11`, `satellite-streets-v12`, `satellite-v9`, `navigation-day-v1`, `navigation-night-v1`, or any style of your account (`username/style_id`) |
+| HERE (`[here]`) | `explore.day` | `explore.day`, `explore.night`, `explore.satellite.day`, `lite.day`, `lite.night`, `lite.satellite.day`, `topo.day`, `topo.night`, `satellite.day` |
+| TomTom (`[tomtom]`) | `street-light` | `street-light`, `street-dark`, `satellite` |
+| Esri (`[esri]`) | `arcgis/navigation` | `arcgis/navigation`, `navigation-night`, `streets`, `streets-night`, `outdoor`, `community`, `light-gray`, `dark-gray`, `nova`, `midcentury`, `newspaper`, `human-geography`, `human-geography-dark`, `open/navigation`, `open/navigation-dark`, `open/streets`, `open/osm-style`, `open/light-gray`, `open/dark-gray`, and `arcgis/imagery` (World Imagery) |
+
+HERE and TomTom draw the labels of their raster tiles in the configured
+language, Esri in English, Danish, Dutch, Finnish, French, German or
+Norwegian (else its own choice); Mapbox draws them in the language of the
+style.
 
 ## Configuration
 
@@ -494,22 +608,33 @@ Every key is optional. The full reference is in
 [docs/configuration.md](docs/configuration.md); the defaults are:
 
 ```toml
-[mapbox]
-# token_file = "mapbox.api"        # relative to this file's directory
-language = "en"                    # language of names and instructions
-
 [map]
-style = "mapbox/streets-v12"       # maps drawn with half blocks
-graphics_style = "mapbox/standard" # maps drawn with kitty, iTerm2 or Sixel graphics
+service = "mapbox"                 # mapbox, here, tomtom
+language = "en"                    # language of names and instructions
 default_zoom = 14.0
 # default_location = "44.8378,-0.5792"   # unset: center on the first fix
 renderer = "auto"                  # auto, kitty, iterm2, sixel, halfblock, braille, ascii
 color = "auto"                     # auto, truecolor, 256, 16, none
 
+[mapbox]
+# token_file = "mapbox.api"        # relative to this file's directory
+style = "mapbox/streets-v12"       # maps drawn with half blocks
+graphics_style = "mapbox/standard" # maps drawn with kitty, iTerm2 or Sixel graphics
+
+[here]
+# key_file = "here.api"
+style = "explore.day"
+graphics_style = "explore.day"
+
+[tomtom]
+# key_file = "tomtom.api"
+style = "street-light"
+graphics_style = "street-light"
+
 [cache]
 # directory = "/path/to/tiles"
 max_size_mb = 512
-max_age_hours = 12                 # never longer than Mapbox's cache headers
+max_age_hours = 12                 # never longer than the services' cache headers
 
 [geolocation]
 provider = "auto"                  # auto, gpsd, nmea, geoclue, corelocation, windows, termux, ip, manual, none
@@ -520,7 +645,7 @@ gpsd_port = 2947
 # nmea_device = "/dev/ttyUSB0"     # COM3 on Windows
 nmea_baud = 9600
 # manual_location = "44.8378,-0.5792"
-lookup_address = true              # address of your precise position (Mapbox)
+lookup_address = true              # address of your precise position (map service)
 
 [routing]
 profile = "driving"                # driving, driving-traffic, walking, cycling, transit
@@ -529,6 +654,10 @@ alternatives = true
 [transit]
 enabled = true                     # public transport through Transitous
 endpoint = "https://api.transitous.org"
+
+[fallback]
+routing = true                     # routes without a key where the map service has none
+routing_endpoint = "https://valhalla1.openstreetmap.de"
 
 [navigation]
 voice = false                      # speak instructions
@@ -546,6 +675,10 @@ share_link = "openstreetmap"       # link copied with k: openstreetmap, google, 
 level = "info"                     # or per target: "atlasterm=debug,hyper=warn"
 # file = "/path/to/atlasterm.log"
 ```
+
+Files written by versions before 1.0, where Mapbox's styles were
+`map.style` and `map.graphics_style` and the language `mapbox.language`,
+are still read; the Settings view writes them back in this layout.
 
 Other files:
 
@@ -576,11 +709,11 @@ fix type, satellites, altitude, speed, heading and the time of the last
 update, plus the status of every provider tried.
 
 While the position is precise (±200 m or better, not IP-based), its address
-is looked up with the Mapbox Geocoding API and shown in the Location view and
-under "Your position" in the information view (`y` in the Location view
-copies it). It is looked up again after moving more than 50 m, at most every
-20 seconds. Turn it off with `lookup_address = false` or in the settings
-("My address"); the position is then never sent to Mapbox for this.
+is looked up with the map service and shown in the Location view and under
+"Your position" in the information view (`y` in the Location view copies
+it). It is looked up again after moving more than 50 m, at most every 20
+seconds. Turn it off with `lookup_address = false` or in the settings ("My
+address"); the position is then never sent to the map service for this.
 
 On macOS, Core Location is reached through a small helper application,
 `AtlasTerm.app`, that AtlasTerm installs in its data directory, because
@@ -613,13 +746,17 @@ pull request; a release is published only when all of it passes.
 See [docs/troubleshooting.md](docs/troubleshooting.md). The most common
 issues:
 
-- **`no Mapbox token file found`** — create `mapbox.api` (see above) or pass
-  `--token-file`.
-- **`Token rejected`** — the token was revoked, expired or mistyped; check it
-  on <https://account.mapbox.com/access-tokens/>.
-- **Map stays grey, `Network: …` in red** — no connection to
-  `api.mapbox.com`, a proxy issue (`HTTPS_PROXY` is honoured) or a rate
-  limit; tiles are retried automatically.
+- **`no Mapbox token file found`**, **`no HERE key file found`**, **`no
+  TomTom key file found`**, **`no Esri key file found`** — create the file
+  of the service in use (see [above](#map-services-and-credentials)), pass
+  its option, or choose another service with `--service`.
+- **`Mapbox token rejected`**, **`HERE API key rejected`**, **`TomTom API
+  key rejected`**, **`Esri API key rejected`** in the header — the
+  credentials were revoked, expired (ArcGIS keys always do, within a year)
+  or mistyped; the status line says what the service answered.
+- **Map stays grey, `Network: …` in red** — no connection to the map
+  service, a proxy issue (`HTTPS_PROXY` is honoured), a service not enabled
+  for the key, or a rate limit; tiles are retried automatically.
 - **Garbled characters where the map should be** — the terminal does not
   support the selected graphics protocol but claims to (or AtlasTerm runs
   inside a multiplexer that passes the claim on): use `--renderer braille`.
@@ -654,10 +791,28 @@ issues:
   navigation notifications.
 - **Public transport** depends on the timetables Transitous has for the
   region; real-time data exists only where operators publish it.
-- **Business details** (hours, phone, rating…) exist only where Mapbox has
-  them, and some fields may require particular Mapbox plans.
-- **Offline use:** Mapbox's terms do not allow keeping tiles longer than its
-  cache headers permit (12 hours), so there is no offline map.
+- **Business details** (hours, phone, rating…) exist only where the map
+  service has them, and differ between services: HERE, TomTom and Esri give
+  no ratings, Esri no opening hours, and some Mapbox fields may require
+  particular plans.
+- **The services differ:** TomTom's routing is not used (routes come from
+  a public Valhalla server, without live traffic), and its satellite images
+  stop at zoom 19; Esri routes no bicycles (the Valhalla server does), its
+  map data has parks, woods and waters but no residential or commercial
+  areas, and its geocoder knows the districts of some cities only;
+  HERE's vector tiles stop at zoom 17 and Mapbox's and Esri's at 16 (deeper
+  text maps enlarge them); HERE's satellite images and Esri's imagery are
+  never kept in the cache. What is near a point comes from Mapbox's
+  Tilequery, and with the other services from the one vector tile under
+  the point: what lies across its edge is not listed. The terms of HERE,
+  TomTom and Esri restrict some uses: see
+  [Map services and credentials](#map-services-and-credentials).
+- **The routing service that needs no key** is a public server run by
+  volunteers (FOSSGIS): at most one request per second, no guarantee of
+  availability. Turn it off with `fallback.routing = false`, or point
+  `fallback.routing_endpoint` at your own Valhalla server.
+- **Offline use:** no service allows keeping its tiles longer than its
+  cache headers permit (12 to 24 hours), so there is no offline map.
 
 ## Development
 
@@ -675,11 +830,13 @@ cargo test --all-targets
 
 ## Privacy
 
-AtlasTerm has no telemetry. It contacts Mapbox for tiles, searches, routes,
-point information and the address of your precise position (these requests
+AtlasTerm has no telemetry. It contacts the map service in use (Mapbox,
+HERE, TomTom or Esri, never the others) for tiles, searches, routes, point
+information and the address of your precise position (these requests
 contain the coordinates or text they are about; the address lookup can be
-turned off), Transitous only for public transport, Google only to resolve
-a `maps.app.goo.gl` short link you open, and BeaconDB only when IP
+turned off), Transitous only for public transport, the Valhalla server of
+FOSSGIS only for routes the map service does not give, Google only to
+resolve a `maps.app.goo.gl` short link you open, and BeaconDB only when IP
 positioning is used. The MCP server sees your position and favorites only
 with `--allow-location`. Favorites and
 settings stay on your computer. Details: [docs/privacy.md](docs/privacy.md).
@@ -700,9 +857,27 @@ Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, Unlicense, MPL-2.0, CDLA-Permissive-2.0
 provider rather than `aws-lc-rs`, whose OpenSSL-licensed parts are not
 AGPL-compatible.
 
-Map data and services: © [Mapbox](https://www.mapbox.com/about/maps),
-© [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors,
-satellite imagery © Maxar. Improve the map at
-<https://apps.mapbox.com/feedback/>. AtlasTerm shows the text attribution on
-the map border at all times; terminals cannot display the Mapbox logo. IP
-positioning: [BeaconDB](https://beacondb.net).
+Map data and services, according to the service in use:
+
+- © [Mapbox](https://www.mapbox.com/about/maps),
+  © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors,
+  satellite imagery © Maxar. Improve the map at
+  <https://apps.mapbox.com/feedback/>.
+- © HERE and its suppliers: the notice names those of the area and zoom
+  level in view, from the lists HERE publishes (refreshed every 24 hours);
+  see the [supplier terms and notices](https://legal.here.com/en-gb/terms/general-content-supplier-terms-and-notices).
+- © TomTom, © OpenStreetMap contributors (ODbL): the notice on the map is
+  the caption given by TomTom's Copyrights API.
+- Powered by [Esri](https://www.esri.com): the notice on the map adds the
+  sources of the map data (or of the imagery) as Esri's services name them,
+  such as "Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap
+  contributors, and the GIS User Community".
+
+AtlasTerm shows the notice as text on the map border at all times, and the
+full notices in the About view (`A`); terminals cannot display logos.
+Routes without a key: [Valhalla](https://github.com/valhalla/valhalla) on
+the server of [FOSSGIS](https://www.fossgis.de), data © OpenStreetMap
+contributors (ODbL), errors can be reported at
+<https://www.openstreetmap.org/fixthemap>. Public transport:
+[Transitous](https://transitous.org/sources/). IP positioning:
+[BeaconDB](https://beacondb.net).

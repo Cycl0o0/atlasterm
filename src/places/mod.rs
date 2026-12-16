@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Business and point-of-interest discovery within a radius.
 //!
-//! The Search Box API is asked for points of interest inside the bounding box
-//! of the search circle; results are then filtered by their true (geodesic)
-//! distance and sorted nearest first.
+//! The map service in use is asked for points of interest around the
+//! center (Mapbox and Esri inside the bounding box of the search circle,
+//! HERE and TomTom inside the circle itself); results are then filtered by
+//! their true (geodesic) distance and sorted nearest first.
 
 use crate::api::mapbox::{ApiError, MapboxClient};
 use crate::api::search::{self, Category, MAX_CATEGORY_LIMIT, MAX_FORWARD_LIMIT, Place, SearchParams};
+use crate::api::{MapService, esri, here, tomtom};
 use crate::utils::LatLon;
 use crate::utils::geodesy;
 
@@ -35,13 +37,65 @@ pub struct PlaceHit {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaceResults {
     pub hits: Vec<PlaceHit>,
-    /// Results returned by Mapbox but outside the radius.
+    /// Results returned by the service but outside the radius.
     pub outside_radius: usize,
 }
 
-/// Runs the search.
-pub async fn search_places(client: &MapboxClient, query: &PlaceQuery) -> Result<PlaceResults, ApiError> {
+/// Results asked of HERE and TomTom, which can give more than Mapbox (Esri
+/// gives its most, 50).
+const WIDE_LIMIT: u8 = 50;
+
+/// Searches businesses and other points of interest around a point, with
+/// the map service in use.
+pub async fn search_places(service: &MapService, query: &PlaceQuery) -> Result<PlaceResults, ApiError> {
     let text = query.text.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if text.is_none() && query.category.is_none() {
+        return Err(ApiError::InvalidRequest("enter a name or choose a category".into()));
+    }
+    let places = match service {
+        MapService::Mapbox(client) => mapbox_places(client, query, text).await?,
+        MapService::Here(client) => here_places(client, query, text).await?,
+        MapService::TomTom(client) => {
+            // A category given by its name is searched for as text.
+            let category = query.category.as_ref().map(|c| match tomtom::categories::find(&c.id) {
+                Some(known) => (Some(known.id), None),
+                None => (None, Some(c.id.clone())),
+            });
+            let (poi_type, words) = category.unwrap_or((None, None));
+            let text = match (text, words) {
+                (Some(text), Some(words)) => Some(format!("{words} {text}")),
+                (Some(text), None) => Some(text.to_owned()),
+                (None, words) => words,
+            };
+            tomtom::search::discover_around(
+                client,
+                text.as_deref(),
+                poi_type.as_deref(),
+                query.center,
+                query.radius_m,
+                WIDE_LIMIT,
+                &query.language,
+            )
+            .await?
+        }
+        MapService::Esri(client) => {
+            // A category given by its name is searched for as text, among
+            // all points of interest.
+            let (category, text) = match query.category.as_ref().map(|c| esri::categories::find(&c.id).ok_or(&c.id)) {
+                Some(Ok(known)) => (Some(known.id), text.map(str::to_owned)),
+                Some(Err(words)) => {
+                    (None, Some(text.map_or_else(|| words.trim().to_owned(), |t| format!("{} {t}", words.trim()))))
+                }
+                None => (None, text.map(str::to_owned)),
+            };
+            let (center, radius, language) = (query.center, query.radius_m, query.language.as_str());
+            esri::search::find_around(client, text.as_deref(), category.as_deref(), center, radius, language).await?
+        }
+    };
+    Ok(rank(places, query.center, query.radius_m))
+}
+
+async fn mapbox_places(client: &MapboxClient, query: &PlaceQuery, text: Option<&str>) -> Result<Vec<Place>, ApiError> {
     let mut params = SearchParams {
         proximity: Some(query.center),
         bbox: geodesy::bbox_around(query.center, query.radius_m),
@@ -50,18 +104,58 @@ pub async fn search_places(client: &MapboxClient, query: &PlaceQuery) -> Result<
         poi_category: query.category.as_ref().map(|c| c.id.as_str()),
         language: &query.language,
     };
-    let places = match (text, &query.category) {
-        (Some(text), _) => search::forward(client, text, &params).await?,
-        (None, Some(category)) => {
-            params.limit = MAX_CATEGORY_LIMIT;
-            params.poi_category = None;
-            search::category(client, &category.id, &params).await?
+    // Mapbox's category ids are words joined by `_` (`coffee_shop`): a
+    // category given by its name is read as one.
+    let id = query.category.as_ref().map(|c| c.id.trim().to_lowercase().replace([' ', '-'], "_"));
+    params.poi_category = id.as_deref();
+    match (text, id.as_deref()) {
+        (Some(text), _) => search::mapbox_forward(client, text, &params).await,
+        (None, Some(id)) => {
+            let mut by_category = params.clone();
+            by_category.limit = MAX_CATEGORY_LIMIT;
+            by_category.poi_category = None;
+            match search::mapbox_category(client, id, &by_category).await {
+                // Not one of Mapbox's categories: the words are searched for.
+                Err(ApiError::NotFound(_) | ApiError::InvalidRequest(_)) => {
+                    let words = query.category.as_ref().map_or(id, |c| c.id.trim());
+                    params.poi_category = None;
+                    search::mapbox_forward(client, words, &params).await
+                }
+                other => other,
+            }
         }
-        (None, None) => {
-            return Err(ApiError::InvalidRequest("enter a name or choose a category".into()));
+        (None, None) => Err(ApiError::InvalidRequest("enter a name or choose a category".into())),
+    }
+}
+
+async fn here_places(
+    client: &here::HereClient,
+    query: &PlaceQuery,
+    text: Option<&str>,
+) -> Result<Vec<Place>, ApiError> {
+    // A category given by its name is searched for as text.
+    let category = query.category.as_ref().map(|c| here::categories::find(&c.id).ok_or(c.id.as_str()));
+    let (center, radius, language) = (query.center, query.radius_m, query.language.as_str());
+    let places = match (text, category) {
+        (None, Some(Ok(known))) => {
+            return here::search::browse(client, &known.id, center, radius, WIDE_LIMIT, language).await;
         }
+        (None, Some(Err(words))) => {
+            here::search::discover_around(client, words, center, radius, WIDE_LIMIT, language).await?
+        }
+        (Some(text), Some(Err(words))) => {
+            let text = format!("{words} {text}");
+            here::search::discover_around(client, &text, center, radius, WIDE_LIMIT, language).await?
+        }
+        (Some(text), Some(Ok(known))) => {
+            let text = format!("{} {text}", known.name);
+            here::search::discover_around(client, &text, center, radius, WIDE_LIMIT, language).await?
+        }
+        (Some(text), None) => here::search::discover_around(client, text, center, radius, WIDE_LIMIT, language).await?,
+        (None, None) => return Err(ApiError::InvalidRequest("enter a name or choose a category".into())),
     };
-    Ok(rank(places, query.center, query.radius_m))
+    // A free-text search also finds streets and towns.
+    Ok(places.into_iter().filter(|p| p.feature_type == "poi").collect())
 }
 
 /// Keeps places within `radius_m` of `center`, nearest first.

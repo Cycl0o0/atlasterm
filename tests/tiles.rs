@@ -45,8 +45,8 @@ fn harness(server: &MockServer, disk: Arc<DiskCache>) -> Harness {
     let notify: Notify<TileImage> = Arc::new(move |loaded| {
         let _ = tx.send(loaded);
     });
-    let source = TileSource { style: "mapbox/streets-v12".into(), hidpi: false };
-    Harness { manager: TileManager::new(Some(client), Some(disk.clone()), source, notify), rx, disk }
+    let source = TileSource::new(atlasterm::api::ServiceKind::Mapbox, "mapbox/streets-v12", false, "en");
+    Harness { manager: TileManager::new(Some(client.into()), Some(disk.clone()), source, notify), rx, disk }
 }
 
 fn disk(dir: &tempfile::TempDir) -> Arc<DiskCache> {
@@ -81,7 +81,7 @@ async fn downloads_decodes_caches_and_assembles_tiles() {
     let view = Viewport::new(LatLon { lat: 0.0, lon: 0.0 }, 2.0);
     let spec = RasterSpec { width: 64, height: 64, scale: 1.0 };
 
-    let first = compose::compose(&view, spec, 512, &mut |id| h.manager.get(id), [0, 0, 0], [9, 9, 9]);
+    let first = compose::compose(&view, spec, 512, 22, &mut |id| h.manager.get(id), [0, 0, 0], [9, 9, 9]);
     assert_eq!(first.visible.len(), 4);
     assert_eq!(first.missing, 4);
     assert_eq!(first.frame.get(10, 10), [9, 9, 9], "placeholder while loading");
@@ -95,7 +95,7 @@ async fn downloads_decodes_caches_and_assembles_tiles() {
     }
     assert_eq!(h.manager.state(), NetworkState::Idle);
 
-    let done = compose::compose(&view, spec, 512, &mut |id| h.manager.get(id), [0, 0, 0], [9, 9, 9]);
+    let done = compose::compose(&view, spec, 512, 22, &mut |id| h.manager.get(id), [0, 0, 0], [9, 9, 9]);
     assert_eq!(done.missing, 0);
     // The world center is where the four tiles meet: each quadrant of the
     // frame shows its tile, with no gap at the seams.

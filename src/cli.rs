@@ -2,6 +2,7 @@
 //! The command line: the interactive map's options, and commands for
 //! scripts (with `--json`), the MCP server and the agent skill.
 
+use crate::api::ServiceKind;
 use crate::exchange::Format;
 use crate::geolocation::ProviderChoice;
 use crate::links::LinkFormat;
@@ -20,8 +21,8 @@ use std::path::PathBuf;
     author = "Cycl0o0",
     after_help = "Without a command, the interactive map starts (on LINK, if given). Press ? inside for help.\n\
                   Places can be given as LAT,LON, \"here\", a map link or a name to search for.\n\
-                  The Mapbox token is read from ./mapbox.api or from mapbox.api next to the\n\
-                  configuration file (see --token-file)."
+                  The map service's credentials are read from ./mapbox.api (or here.api, tomtom.api,\n\
+                  arcgis.api) or from the same file next to the configuration file (see --service)."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -35,9 +36,25 @@ pub struct Cli {
     #[arg(long, value_name = "PATH", global = true)]
     pub config: Option<PathBuf>,
 
+    /// Map service: mapbox, here, tomtom, esri
+    #[arg(long, value_name = "NAME", global = true)]
+    pub service: Option<ServiceKind>,
+
     /// File holding the Mapbox access token
     #[arg(long, value_name = "PATH", global = true)]
     pub token_file: Option<PathBuf>,
+
+    /// File holding the HERE API key
+    #[arg(long, value_name = "PATH", global = true)]
+    pub here_key_file: Option<PathBuf>,
+
+    /// File holding the TomTom API key
+    #[arg(long, value_name = "PATH", global = true)]
+    pub tomtom_key_file: Option<PathBuf>,
+
+    /// File holding the Esri (ArcGIS Location Platform) API key
+    #[arg(long, value_name = "PATH", global = true)]
+    pub esri_key_file: Option<PathBuf>,
 
     /// Start centered on this position, e.g. 44.8378,-0.5792
     #[arg(long, value_name = "LAT,LON", allow_hyphen_values = true)]
@@ -75,7 +92,7 @@ pub struct Cli {
     #[arg(long, value_name = "DEPTH")]
     pub color: Option<ColorChoice>,
 
-    /// Mapbox style as owner/style_id, e.g. mapbox/dark-v11
+    /// Map style of the service, e.g. mapbox/dark-v11, explore.night, street-dark, arcgis/streets
     #[arg(long, value_name = "STYLE")]
     pub style: Option<String>,
 
@@ -118,7 +135,7 @@ pub enum Command {
         /// Only accept a precise position (not IP-based)
         #[arg(long)]
         precise: bool,
-        /// Also look up the address (Mapbox)
+        /// Also look up the address (with the map service)
         #[arg(long)]
         address: bool,
         #[arg(long)]
@@ -145,7 +162,7 @@ pub enum Command {
     Places {
         /// Name or kind of place, e.g. "boulangerie" (or use --category)
         query: Option<String>,
-        /// Mapbox category id, e.g. cafe, restaurant, pharmacy (see `atlasterm categories`)
+        /// Category: an id of the map service (see `atlasterm categories`) or a name, e.g. cafe, pharmacy
         #[arg(long, value_name = "ID")]
         category: Option<String>,
         /// Search center: LAT,LON, "here", a map link or a place name
@@ -160,7 +177,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List the Mapbox place categories usable with `places --category`
+    /// List the map service's place categories usable with `places --category`
     Categories {
         #[arg(long)]
         json: bool,

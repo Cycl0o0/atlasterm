@@ -5,20 +5,20 @@
 //! License, version 3 only.
 
 use anyhow::Context;
-use atlasterm::api::mapbox::{AccessToken, MapboxClient, TokenKind};
+use atlasterm::api::{MapService, ServiceKind};
 use atlasterm::app::{App, AppEvent, AppParts, Setting};
 use atlasterm::cli::{Cli, Command};
 use atlasterm::commands::{self, Outcome};
-use atlasterm::config::{Config, LoggingConfig, paths, validate_style};
+use atlasterm::config::{Config, LoggingConfig, paths};
 use atlasterm::map::MapView;
 use atlasterm::map::cache::DiskCache;
 use atlasterm::map::caps::TerminalCaps;
 use atlasterm::map::mvt::VectorTile;
 use atlasterm::map::raster::TileImage;
-use atlasterm::map::tiles::{Notify, TileManager, TileSource, VectorSource};
+use atlasterm::map::tiles::{Notify, TileManager, TileSource, VectorSource, validate_style};
 use atlasterm::map::viewport::Viewport;
 use atlasterm::storage::FavoritesStore;
-use atlasterm::utils::LatLon;
+use atlasterm::utils::{LatLon, printable};
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("atlasterm: {e:#}");
+            eprintln!("atlasterm: {}", printable(&format!("{e:#}")));
             ExitCode::from(2)
         }
     }
@@ -95,13 +95,9 @@ fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
         config.map.color = c;
         overridden.push((Setting::Colors, file_config.clone()));
     }
-    if let Some(style) = &cli.style {
-        validate_style(style).map_err(anyhow::Error::msg)?;
-        // One style for this session, whatever the renderer.
-        config.map.style = style.clone();
-        config.map.graphics_style = style.clone();
-        overridden.push((Setting::Style, file_config.clone()));
-        overridden.push((Setting::GraphicsStyle, file_config.clone()));
+    if let Some(service) = cli.service {
+        config.map.service = service;
+        overridden.push((Setting::Service, file_config.clone()));
     }
     if let Some(p) = cli.provider {
         config.geolocation.provider = p;
@@ -113,18 +109,55 @@ fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
     let runtime =
         tokio::runtime::Builder::new_multi_thread().enable_all().build().context("cannot start the async runtime")?;
     let timeout = Duration::from_secs(config.network.timeout_secs);
-    // The map needs Mapbox; commands work without it where they can.
-    let client: Result<MapboxClient, String> = config
-        .resolve_token_file(cli.token_file.as_deref(), &config_path)
-        .map_err(|e| e.to_string())
-        .and_then(|path| {
-            let token = AccessToken::from_file(&path).map_err(|e| e.to_string())?;
-            if token.kind() == TokenKind::Secret {
-                tracing::warn!("a secret token is configured; a public token is recommended");
-            }
-            tracing::info!(token = %token, file = %path.display(), "token loaded");
-            runtime.block_on(async { MapboxClient::new(token, timeout) }).map_err(|e| e.to_string())
-        });
+    // Credential files named on the command line, per service.
+    let credential_files: Vec<(ServiceKind, PathBuf)> = [
+        (ServiceKind::Mapbox, cli.token_file.clone()),
+        (ServiceKind::Here, cli.here_key_file.clone()),
+        (ServiceKind::TomTom, cli.tomtom_key_file.clone()),
+        (ServiceKind::Esri, cli.esri_key_file.clone()),
+    ]
+    .into_iter()
+    .filter_map(|(kind, path)| path.map(|p| (kind, p)))
+    .collect();
+    // The map needs the map service; commands work without it where they
+    // can.
+    let load = |service: ServiceKind| -> Result<MapService, String> {
+        let explicit = credential_files.iter().find(|(kind, _)| *kind == service).map(|(_, path)| path.as_path());
+        config
+            .resolve_credentials_file(service, explicit, &config_path)
+            .map_err(|e| e.to_string())
+            .and_then(|path| runtime.block_on(async { MapService::from_file(service, &path, timeout) }))
+    };
+    let mut client = load(config.map.service);
+    // Without usable credentials for the configured service, another one
+    // whose credentials are there is used for this session, and said so.
+    // A service asked for on the command line is not replaced.
+    let mut notice = None;
+    if let (Err(why), None) = (&client, cli.service) {
+        let wanted = config.map.service;
+        if let Some(other) =
+            ServiceKind::ALL.into_iter().filter(|kind| *kind != wanted).find_map(|kind| load(kind).ok())
+        {
+            let why = why.lines().next().unwrap_or_default().split(" (looked in").next().unwrap_or_default();
+            notice = Some(format!("{}: using {} for this session", capitalized(why), other.name()));
+            client = Ok(other);
+        }
+    }
+    if let Ok(found) = &client
+        && found.kind() != config.map.service
+    {
+        config.map.service = found.kind();
+        overridden.push((Setting::Service, file_config.clone()));
+    }
+    let service = config.map.service;
+    if let Some(style) = &cli.style {
+        validate_style(service, style).map_err(anyhow::Error::msg)?;
+        // One style for this session, whatever the renderer.
+        config.set_style(service, false, style.clone());
+        config.set_style(service, true, style.clone());
+        overridden.push((Setting::Style, file_config.clone()));
+        overridden.push((Setting::GraphicsStyle, file_config.clone()));
+    }
 
     let command = match (cli.command.take(), &cli.geocode, cli.reverse_geocode) {
         (Some(command), _, _) => Some(command),
@@ -135,6 +168,9 @@ fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
         (None, None, None) => None,
     };
     if let Some(command) = command {
+        if let Some(notice) = &notice {
+            eprintln!("atlasterm: {notice}");
+        }
         let mut ctx = commands::Context::new(config, client);
         if let Command::Mcp { allow_location } = command {
             ctx.allow_here = allow_location;
@@ -144,14 +180,16 @@ fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(Outcome::Found) => ExitCode::SUCCESS,
             Ok(Outcome::NotFound) => ExitCode::from(1),
             Err(e) => {
-                eprintln!("atlasterm: {e}");
+                // What a service answered may be part of the message.
+                eprintln!("atlasterm: {}", printable(&e));
                 ExitCode::from(2)
             }
         });
     }
 
     let client = client.map_err(anyhow::Error::msg)?;
-    let result = runtime.block_on(interactive(cli, config, overridden, config_path, client));
+    let start = Start { config, overridden, config_path, client, credential_files, notice };
+    let result = runtime.block_on(interactive(cli, start));
     if let Err(e) = &result
         && let Some(path) = &log_path
     {
@@ -161,13 +199,26 @@ fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
     result.map(|()| ExitCode::SUCCESS)
 }
 
-async fn interactive(
-    cli: Cli,
+/// `Some text` for `some text`.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// What the interface starts with.
+struct Start {
     config: Config,
     overridden: Vec<(Setting, Config)>,
     config_path: PathBuf,
-    client: MapboxClient,
-) -> anyhow::Result<()> {
+    client: MapService,
+    credential_files: Vec<(ServiceKind, PathBuf)>,
+    /// Something to tell at startup (another service than the configured
+    /// one is used).
+    notice: Option<String>,
+}
+
+async fn interactive(cli: Cli, start: Start) -> anyhow::Result<()> {
+    let Start { config, overridden, config_path, client, credential_files, notice } = start;
     // Files to show are read first, so that a bad one is reported before
     // the interface starts.
     let tracks = cli
@@ -199,17 +250,19 @@ async fn interactive(
     let notify: Notify<TileImage> = Arc::new(move |loaded| {
         let _ = tile_tx.send(AppEvent::Tile(loaded));
     });
+    let service = client.kind();
+    let (style, graphics_style) = config.styles(service);
     let tiles = TileManager::new(
         Some(client.clone()),
         disk.clone(),
-        TileSource { style: config.map.style.clone(), hidpi: false },
+        TileSource::new(service, style, false, &config.map.language),
         notify,
     );
     let vector_tx = tx.clone();
     let vector_notify: Notify<VectorTile> = Arc::new(move |loaded| {
         let _ = vector_tx.send(AppEvent::VectorTile(loaded));
     });
-    let vectors = TileManager::new(Some(client.clone()), disk, VectorSource::streets(), vector_notify);
+    let vectors = TileManager::new(Some(client.clone()), disk, VectorSource::of(service), vector_notify);
 
     // Without a start position the world is shown until the first fix.
     let (center, zoom, positioned) = match (cli.location, config.map.default_location) {
@@ -218,8 +271,8 @@ async fn interactive(
     };
     let mut map =
         MapView::new(Viewport::new(center, zoom), tiles, vectors, caps, config.map.renderer, config.map.color);
-    map.set_language(&config.mapbox.language);
-    map.set_styles(&config.map.style, &config.map.graphics_style);
+    map.set_language(&config.map.language);
+    map.set_styles(style, graphics_style);
     let favorites = paths::data_dir()
         .ok_or_else(|| "no data directory".to_owned())
         .and_then(|dir| FavoritesStore::load(dir.join("favorites.json")).map_err(|e| e.to_string()));
@@ -229,6 +282,7 @@ async fn interactive(
         overridden,
         config_path,
         client: Some(client),
+        credential_files,
         map,
         favorites,
         tx,
@@ -237,6 +291,9 @@ async fn interactive(
     });
     if let Some(note) = app.map.note().map(str::to_owned) {
         app.set_status(atlasterm::app::Level::Warning, note);
+    }
+    if let Some(notice) = notice {
+        app.set_status(atlasterm::app::Level::Warning, notice);
     }
     for content in tracks {
         app.add_file_content(&content);

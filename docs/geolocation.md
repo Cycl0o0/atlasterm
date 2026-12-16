@@ -48,12 +48,13 @@ view returns to the configured provider). To always use it, set
 ### Address of your position
 
 While the position is precise (±200 m or better and not IP-based; a manual
-position counts as precise), AtlasTerm looks up its address with the Mapbox
-Geocoding API, as for a selected point, and shows it in the Location view and
-under "Your position" in the information view. `y` in the Location view
+position counts as precise), AtlasTerm looks up its address with the map
+service in use, as for a selected point, and shows it in the Location view
+and under "Your position" in the information view. `y` in the Location view
 copies it. The lookup is repeated after a move of more than 50 m, at most
 every 20 seconds, and after a failure. Set `lookup_address = false` (or
-Settings › *My address*) to never send your position to Mapbox for this.
+Settings › *My address*) to never send your position to the map service for
+this.
 
 ## gpsd
 

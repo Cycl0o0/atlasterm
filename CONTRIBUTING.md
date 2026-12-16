@@ -9,8 +9,10 @@ distributed under the same license.
 - Rust stable, 1.90 or later (`rust-toolchain.toml` selects stable with
   `rustfmt` and `clippy`).
 - A C compiler (for the `ring` crate). No other system library is required.
-- A Mapbox public token in `mapbox.api` to run the application (tests do not
-  need one and never contact Mapbox).
+- The credentials of a map service to run the application: a Mapbox public
+  token in `mapbox.api`, a HERE key in `here.api`, a TomTom key in
+  `tomtom.api` or an ArcGIS Location Platform key in `arcgis.api` (tests
+  need none, never read them and never contact a service).
 
 ```sh
 cargo build
@@ -50,14 +52,17 @@ Guidelines:
   work (no network, missing permission, unsupported by a provider), show a
   clear message instead of fake or placeholder data.
 - Add tests with the change: unit tests next to the code, HTTP behaviour with
-  the wiremock mock server (`tests/api_mock.rs`), fixtures in
-  `tests/fixtures/` (trimmed real responses). See
-  [docs/testing.md](docs/testing.md).
+  the wiremock mock server (`tests/api_mock.rs`, `tests/services.rs`),
+  fixtures in `tests/fixtures/` (trimmed real Mapbox responses). Never
+  commit responses or tiles of HERE, TomTom or Esri, whose terms do not
+  allow publishing them: write test data of the same shape with made-up
+  content.
+  See [docs/testing.md](docs/testing.md).
 - New files start with `// SPDX-License-Identifier: AGPL-3.0-only`.
 - New dependencies must be justified and use an AGPL-compatible license;
   `cargo deny check licenses` must pass.
-- Never commit a real Mapbox token or log one; tokens are redacted in every
-  message and log line.
+- Never commit a real token or key (`*.api` files are ignored by Git) or
+  log one; credentials are shortened in every message and log line.
 - Never log positions, coordinates or search text.
 - Update the documentation (README, `docs/`) and `CHANGELOG.md` when
   behaviour changes. Documentation describes only what is implemented.

@@ -57,8 +57,8 @@ pub enum StorageError {
 }
 
 /// A place saved by the user. Only the user-chosen name and the coordinates
-/// are stored; addresses are looked up again when needed, because Mapbox
-/// geocoding results may not be retained.
+/// are stored; addresses are looked up again when needed, because the map
+/// services' geocoding results may not be retained.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Favorite {
     pub name: String,

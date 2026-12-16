@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Mapbox Geocoding API v6: reverse geocoding.
+//! Reverse geocoding with the map service in use, and what a result
+//! holds. The Mapbox implementation (Geocoding API v6) is here; HERE's,
+//! TomTom's and Esri's are with their clients.
 //!
 //! Forward search goes through the Search Box API (see [`crate::api::search`])
 //! because Geocoding v6 has no points of interest, so queries such as
@@ -9,6 +11,7 @@
 //! persisted, as the Mapbox terms require.
 
 use crate::api::mapbox::{ApiError, MapboxClient};
+use crate::api::{MapService, esri, here, tomtom};
 use crate::utils::LatLon;
 use serde::Deserialize;
 
@@ -184,8 +187,23 @@ fn from_raw(raw: RawCollection) -> ReverseGeocode {
     ReverseGeocode { features }
 }
 
-/// Reverse geocodes `point`: one feature per administrative level.
-pub async fn reverse(client: &MapboxClient, point: LatLon, language: &str) -> Result<ReverseGeocode, ApiError> {
+/// Reverse geocodes `point`: the address there, most specific first.
+pub async fn reverse(service: &MapService, point: LatLon, language: &str) -> Result<ReverseGeocode, ApiError> {
+    match service {
+        MapService::Mapbox(client) => mapbox_reverse(client, point, language).await,
+        MapService::Here(client) => here::search::reverse(client, point, language).await,
+        MapService::TomTom(client) => tomtom::search::reverse(client, point, language).await,
+        MapService::Esri(client) => esri::search::reverse(client, point, language).await,
+    }
+}
+
+/// Reverse geocodes `point` with Geocoding v6: one feature per
+/// administrative level.
+pub(crate) async fn mapbox_reverse(
+    client: &MapboxClient,
+    point: LatLon,
+    language: &str,
+) -> Result<ReverseGeocode, ApiError> {
     let query = [
         ("longitude", format!("{:.6}", point.lon)),
         ("latitude", format!("{:.6}", point.lat)),

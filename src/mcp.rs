@@ -30,11 +30,19 @@ const INVALID_PARAMS: i64 = -32602;
 const INVALID_REQUEST: i64 = -32600;
 const PARSE_ERROR: i64 = -32700;
 
-const INSTRUCTIONS: &str = "AtlasTerm answers questions about places with Mapbox (search, addresses, \
-businesses, routes by car, on foot or by bike) and Transitous (public transport routes and live departures). \
-Places may be given as \"LAT,LON\", a map link (Google Maps, Apple Maps, OpenStreetMap, geo:) or a name. \
-Coordinates are decimal degrees, distances meters, durations seconds, times RFC 3339. Results include an \
-attribution that must be shown with the data.";
+/// What the server tells its client about itself, naming the services in
+/// use.
+fn instructions(ctx: &Context) -> String {
+    let routes = ctx.planner().map_or_else(|| "no service at present".to_owned(), |p| p.summary());
+    let departures = if ctx.transit.is_some() { " Live public transport departures come from Transitous." } else { "" };
+    format!(
+        "AtlasTerm answers questions about places. Search, addresses and businesses come from {}; routes from: \
+         {routes}.{departures} Places may be given as \"LAT,LON\", a map link (Google Maps, Apple Maps, \
+         OpenStreetMap, geo:) or a name. Coordinates are decimal degrees, distances meters, durations seconds, \
+         times RFC 3339. Results include an attribution that must be shown with the data.",
+        ctx.service_kind().label()
+    )
+}
 
 fn server_info() -> Value {
     json!({ "name": "atlasterm", "title": "AtlasTerm", "version": env!("CARGO_PKG_VERSION") })
@@ -93,7 +101,7 @@ pub fn tools(allow_location: bool) -> Vec<Value> {
             object_schema(
                 json!({
                     "query": { "type": "string", "description": "Name or kind of place" },
-                    "category": { "type": "string", "description": "Mapbox category id, e.g. cafe, pharmacy" },
+                    "category": { "type": "string", "description": "Category id from list_categories, or a kind of place in words" },
                     "near": place("Search center"),
                     "radius_m": { "type": "integer", "minimum": 10, "maximum": 50000, "default": 1000 },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 25, "default": 10 }
@@ -111,8 +119,8 @@ pub fn tools(allow_location: bool) -> Vec<Value> {
             "plan_route",
             "Plan a route",
             "Routes between two places by car (driving, or driving-traffic with live traffic), on foot, by bike \
-             (Mapbox) or by public transport (transit, Transitous: itineraries with lines, times, real-time \
-             delays and transfers).",
+             or by public transport (transit, Transitous: itineraries with lines, times, real-time delays and \
+             transfers).",
             object_schema(
                 json!({
                     "from": place("Start"),
@@ -306,10 +314,10 @@ async fn call_tool(ctx: &Context, allow_location: bool, name: &str, args: &Value
                 Ok(fix) => {
                     let mut location = LocationOut::from(&fix);
                     if args["with_address"].as_bool().unwrap_or(false)
-                        && let Ok(client) = ctx.mapbox()
+                        && let Ok(client) = ctx.service()
                     {
                         location.address =
-                            crate::api::geocoding::reverse(client, fix.position, &ctx.config.mapbox.language)
+                            crate::api::geocoding::reverse(client, fix.position, &ctx.config.map.language)
                                 .await
                                 .ok()
                                 .and_then(|r| r.label());
@@ -379,7 +387,7 @@ pub async fn handle(ctx: &Context, allow_location: bool, request: Value) -> Valu
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": server_info(),
-                    "instructions": INSTRUCTIONS
+                    "instructions": instructions(ctx)
                 }),
             )
         }
@@ -388,7 +396,7 @@ pub async fn handle(ctx: &Context, allow_location: bool, request: Value) -> Valu
             cacheable(json!({
                 "supportedVersions": SUPPORTED_VERSIONS,
                 "capabilities": { "tools": {} },
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(ctx),
                 "_meta": { "io.modelcontextprotocol/serverInfo": server_info() }
             })),
         ),
@@ -496,6 +504,10 @@ mod tests {
             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})).await;
         assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(r["result"]["serverInfo"]["name"], "atlasterm");
+        // The services in use are named: the configured map service, and
+        // who plans routes without its credentials.
+        let text = r["result"]["instructions"].as_str().unwrap();
+        assert!(text.contains("come from Mapbox") && text.contains("Valhalla: driving, walking, cycling"), "{text}");
         let r = handle(
             &ctx,
             false,

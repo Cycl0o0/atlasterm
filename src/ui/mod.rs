@@ -5,6 +5,7 @@ pub mod input;
 pub mod panels;
 pub mod theme;
 
+use crate::api::ServiceKind;
 use crate::app::{App, Editing, Focus, Level, TokenState, View};
 use crate::geolocation::ProviderChoice;
 use crate::map::tiles::NetworkState;
@@ -108,11 +109,16 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
         }
     }
     spans.push(sep);
+    // The service and its credentials ("Mapbox ✓", "HERE key rejected").
+    let (name, credentials) = (app.service().label(), app.service().credentials_name());
     spans.push(match &app.token {
-        TokenState::Checking => Span::styled("Token …", theme.dim()),
-        TokenState::Valid(_) => Span::styled("Token ✓", theme.dim()),
-        TokenState::Rejected(_) => Span::styled("Token rejected", theme.error()),
-        TokenState::Unverified(_) => Span::styled("Token unverified", theme.warning()),
+        TokenState::Checking => Span::styled(format!("{name} …"), theme.dim()),
+        TokenState::Valid => Span::styled(format!("{name} ✓"), theme.dim()),
+        TokenState::Rejected(_) if app.client.is_none() => {
+            Span::styled(format!("no {name} {credentials}"), theme.error())
+        }
+        TokenState::Rejected(_) => Span::styled(format!("{name} {credentials} rejected"), theme.error()),
+        TokenState::Unverified(_) => Span::styled(format!("{name} {credentials} unverified"), theme.warning()),
     });
     if app.editing.is_some() {
         spans.push(Span::styled("  EDIT ", theme.key()));
@@ -126,10 +132,16 @@ fn draw_map(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
     let unicode = app.map.caps().unicode;
     let text_map = app.map.mode().is_text();
     // Text maps are drawn from map data, not from a style.
-    let source = if text_map {
-        "Mapbox Streets data".to_owned()
-    } else {
-        app.map.tiles().source().style.rsplit('/').next().unwrap_or_default().to_owned()
+    let service = app.map.service();
+    let source = match (text_map, service) {
+        (true, ServiceKind::Mapbox) => "Mapbox Streets data".to_owned(),
+        (true, ServiceKind::Here) => "HERE map data".to_owned(),
+        (true, ServiceKind::TomTom) => "TomTom Orbis data".to_owned(),
+        (true, ServiceKind::Esri) => "Esri basemap data".to_owned(),
+        (false, ServiceKind::Mapbox) => {
+            app.map.tiles().source().style.rsplit('/').next().unwrap_or_default().to_owned()
+        }
+        (false, _) => format!("{} {}", service.label(), app.map.tiles().source().style),
     };
     let title = Line::from(vec![
         Span::styled(" Map ", theme.strong()),
@@ -140,6 +152,8 @@ fn draw_map(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         .border_style(theme.border(app.focus == Focus::Map))
         .title(title);
     let inner = block.inner(area);
+    // Recorded before the notice is worded: it depends on the area in view.
+    app.hits.map = inner;
     let mut block = block;
     // The scale bar on the left of the bottom border, the attribution on
     // its right; the longer attribution only when both fit.
@@ -153,18 +167,30 @@ fn draw_map(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         bar_width = bar.width() + 3;
         block = block.title_bottom(Line::from(Span::styled(format!(" {bar} "), theme.text())).left_aligned());
     }
-    let mut attribution = String::from(" © Mapbox © OpenStreetMap");
-    if !text_map && app.map.tiles().source().is_satellite() {
-        attribution.push_str(" © Maxar");
-    }
-    let more = " · Improve this map: see About (A)";
-    if bar_width + attribution.width() + more.width() + 2 <= inner.width as usize {
-        attribution.push_str(more);
+    // The notice takes the room the scale bar leaves; too long, it is cut
+    // at its end (its start names the service), and the About view has
+    // the whole of it.
+    let room = (inner.width as usize).saturating_sub(bar_width + 4);
+    let notice = app.attribution();
+    let mut attribution = format!(" {}", format::truncate(&notice, room.max(8)));
+    let more = if service == ServiceKind::Mapbox {
+        // Mapbox asks for a way to report errors on the map.
+        " · Improve this map: see About (A)"
+    } else if notice.width() > room {
+        " · About (A)"
+    } else {
+        ""
+    };
+    if service == ServiceKind::Mapbox {
+        if attribution.width() + more.width() <= room {
+            attribution.push_str(more);
+        }
+    } else if !more.is_empty() {
+        attribution = format!(" {}{more}", format::truncate(&notice, room.saturating_sub(more.width()).max(8)));
     }
     attribution.push(' ');
     block = block.title_bottom(Line::from(Span::styled(attribution, theme.dim())).right_aligned());
     frame.render_widget(block, area);
-    app.hits.map = inner;
     app.apply_pending_fit();
     let overlay = app.overlay();
     app.map.render(inner, frame.buffer_mut(), &overlay);

@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Route planning.
 //!
-//! Routes come from [`RouteProvider`]s. Mapbox Directions routes driving
-//! (with or without live traffic), walking and cycling; Transitous routes
-//! public transport. Without a provider for a mode, a request fails with
-//! [`RoutingError::Unsupported`] instead of returning a route for another
-//! mode.
+//! Routes come from [`RouteProvider`]s. The map service in use routes
+//! driving (with or without live traffic), walking and cycling: Mapbox
+//! Directions, HERE Routing or ArcGIS Routing (Esri, which has no cycling).
+//! Where the service has no routing of its own (TomTom), or not for a mode,
+//! a routing service that needs no key takes over; Transitous routes public
+//! transport. Without a provider for a mode, a request fails
+//! with [`RoutingError::Unsupported`] instead of returning a route for
+//! another mode.
 
 use crate::api::directions::{self, DirectionsRequest, Profile};
+use crate::api::esri::{self, EsriClient};
+use crate::api::here::{self, HereClient};
 use crate::api::mapbox::{ApiError, MapboxClient};
 pub use crate::api::transitous::Leg as TransitLeg;
 use crate::api::transitous::{Itinerary, TransitClient};
+use crate::api::valhalla::{self, ValhallaClient};
+use crate::api::{MapService, ServiceKind};
 use crate::utils::LatLon;
 use crate::utils::format::{self, Units};
 use serde::{Deserialize, Serialize};
@@ -252,6 +259,8 @@ pub struct RouteRequest {
 pub struct RoutePlan {
     pub routes: Vec<Route>,
     pub notices: Vec<String>,
+    /// The notice to show with these routes.
+    pub attribution: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -317,16 +326,141 @@ impl RouteProvider for MapboxRouter {
             } else if request.alternatives && result.routes.len() == 1 {
                 notices.push("No alternative route was found.".to_owned());
             }
-            for (label, distance) in ["Origin", "Destination"].iter().zip(&result.snap_distances) {
-                if *distance > SNAP_WARNING_M {
-                    notices.push(format!(
-                        "{label} is {} from the nearest road or path usable for {}.",
-                        format::distance(*distance, Units::Metric),
-                        request.mode.label().to_lowercase()
-                    ));
-                }
+            notices.extend(snap_notices(&result.snap_distances, request.mode));
+            Ok(RoutePlan { routes: result.routes, notices, attribution: ServiceKind::Mapbox.attribution() })
+        })
+    }
+}
+
+/// Notices about ends that the route starts or ends far from.
+fn snap_notices(distances: &[f64], mode: TravelMode) -> Vec<String> {
+    ["Origin", "Destination"]
+        .iter()
+        .zip(distances)
+        .filter(|(_, distance)| **distance > SNAP_WARNING_M)
+        .map(|(label, distance)| {
+            format!(
+                "{label} is {} from the nearest road or path usable for {}.",
+                format::distance(*distance, Units::Metric),
+                mode.label().to_lowercase()
+            )
+        })
+        .collect()
+}
+
+/// Routing with the HERE Routing API.
+pub struct HereRouter {
+    client: HereClient,
+}
+
+impl HereRouter {
+    pub fn new(client: HereClient) -> Self {
+        Self { client }
+    }
+}
+
+impl RouteProvider for HereRouter {
+    fn name(&self) -> &'static str {
+        "HERE Routing"
+    }
+
+    fn supports(&self, mode: TravelMode) -> bool {
+        here::routing::supports(mode)
+    }
+
+    fn route<'a>(&'a self, request: &'a RouteRequest) -> RouteFuture<'a> {
+        Box::pin(async move {
+            if !self.supports(request.mode) {
+                return Err(RoutingError::Unsupported {
+                    mode: request.mode.label(),
+                    reason: "HERE Routing has no such mode".into(),
+                });
             }
-            Ok(RoutePlan { routes: result.routes, notices })
+            let result = here::routing::routes(&self.client, request).await?;
+            let mut notices = result.notices;
+            if request.alternatives && result.routes.len() == 1 {
+                notices.push("No alternative route was found.".to_owned());
+            }
+            notices.extend(snap_notices(&result.snap_distances, request.mode));
+            Ok(RoutePlan { routes: result.routes, notices, attribution: ServiceKind::Here.attribution() })
+        })
+    }
+}
+
+/// Routing with the ArcGIS Routing service: driving, with live traffic on
+/// request, and walking. It gives one route per request.
+pub struct EsriRouter {
+    client: EsriClient,
+}
+
+impl EsriRouter {
+    pub fn new(client: EsriClient) -> Self {
+        Self { client }
+    }
+}
+
+impl RouteProvider for EsriRouter {
+    fn name(&self) -> &'static str {
+        "ArcGIS Routing"
+    }
+
+    fn supports(&self, mode: TravelMode) -> bool {
+        esri::routing::supports(mode)
+    }
+
+    fn route<'a>(&'a self, request: &'a RouteRequest) -> RouteFuture<'a> {
+        Box::pin(async move {
+            if !self.supports(request.mode) {
+                return Err(RoutingError::Unsupported {
+                    mode: request.mode.label(),
+                    reason: "ArcGIS Routing has no such mode".into(),
+                });
+            }
+            let routes = esri::routing::routes(&self.client, request).await?;
+            let mut notices = Vec::new();
+            if request.alternatives {
+                notices.push("ArcGIS Routing gives no alternative routes.".to_owned());
+            }
+            Ok(RoutePlan { routes, notices, attribution: ServiceKind::Esri.attribution() })
+        })
+    }
+}
+
+/// Routing with a public Valhalla server, which needs no key: for what the
+/// map service in use does not route.
+pub struct ValhallaRouter {
+    client: ValhallaClient,
+}
+
+impl ValhallaRouter {
+    pub fn new(client: ValhallaClient) -> Self {
+        Self { client }
+    }
+}
+
+impl RouteProvider for ValhallaRouter {
+    fn name(&self) -> &'static str {
+        "Valhalla"
+    }
+
+    fn supports(&self, mode: TravelMode) -> bool {
+        valhalla::supports(mode)
+    }
+
+    fn route<'a>(&'a self, request: &'a RouteRequest) -> RouteFuture<'a> {
+        Box::pin(async move {
+            if !self.supports(request.mode) {
+                return Err(RoutingError::Unsupported {
+                    mode: request.mode.label(),
+                    reason: "the routing service that needs no key has no such mode".into(),
+                });
+            }
+            let routes = self.client.routes(request).await?;
+            let mut notices = Vec::new();
+            if request.alternatives && routes.len() == 1 {
+                notices.push("No alternative route was found.".to_owned());
+            }
+            Ok(RoutePlan { routes, notices, attribution: valhalla::ATTRIBUTION })
         })
     }
 }
@@ -447,23 +581,55 @@ impl RouteProvider for TransitousRouter {
             if routes.iter().all(|r| r.legs.iter().all(TransitLeg::is_walk)) {
                 notices.push("No public transport is faster than walking here.".to_owned());
             }
-            notices.push(crate::api::transitous::ATTRIBUTION.to_owned());
-            Ok(RoutePlan { routes, notices })
+            Ok(RoutePlan { routes, notices, attribution: crate::api::transitous::ATTRIBUTION })
         })
     }
 }
 
-/// A planner with the available providers: Mapbox Directions with a Mapbox
-/// client, Transitous with a transit client. `None` without either.
-pub fn planner(mapbox: Option<MapboxClient>, transit: Option<TransitClient>) -> Option<RoutePlanner> {
+/// A planner with the available providers, in the order they are asked:
+/// the routing of the map service (Mapbox Directions, HERE Routing, ArcGIS
+/// Routing), the
+/// routing service that needs no key (for what the map service does not
+/// route), and Transitous for public transport. `None` without any.
+pub fn planner(
+    service: Option<MapService>,
+    open: Option<ValhallaClient>,
+    transit: Option<TransitClient>,
+) -> Option<RoutePlanner> {
     let mut providers: Vec<Arc<dyn RouteProvider>> = Vec::new();
-    if let Some(client) = mapbox {
-        providers.push(Arc::new(MapboxRouter::new(client)));
+    match service {
+        Some(MapService::Mapbox(client)) => providers.push(Arc::new(MapboxRouter::new(client))),
+        Some(MapService::Here(client)) => providers.push(Arc::new(HereRouter::new(client))),
+        Some(MapService::Esri(client)) => providers.push(Arc::new(EsriRouter::new(client))),
+        // TomTom's routing is not used: its terms leave turn-by-turn
+        // navigation out of its licence, and its current routing service
+        // has no walking or cycling.
+        Some(MapService::TomTom(_)) | None => {}
+    }
+    if let Some(client) = open {
+        providers.push(Arc::new(ValhallaRouter::new(client)));
     }
     if let Some(client) = transit {
         providers.push(Arc::new(TransitousRouter::new(client)));
     }
     (!providers.is_empty()).then(|| RoutePlanner::new(providers))
+}
+
+/// Why no provider routes `mode`.
+pub fn unsupported_reason(mode: TravelMode) -> String {
+    match mode {
+        TravelMode::Transit => {
+            "the map services have no public transport routing here and Transitous is turned off (transit.enabled)"
+        }
+        TravelMode::DrivingTraffic => "live traffic needs the routing of Mapbox, HERE or Esri",
+        TravelMode::Cycling => {
+            "it needs the credentials of Mapbox or HERE, or the routing service without a key (fallback.routing)"
+        }
+        _ => {
+            "it needs the credentials of Mapbox, HERE or Esri, or the routing service without a key (fallback.routing)"
+        }
+    }
+    .to_owned()
 }
 
 /// Dispatches requests to the first provider that supports the mode.
@@ -487,19 +653,30 @@ impl RoutePlanner {
         self.providers.iter().find(|p| p.supports(mode)).map(|p| p.name())
     }
 
+    /// Which provider routes which modes, in words: "HERE Routing: driving,
+    /// walking · Transitous: public transport".
+    pub fn summary(&self) -> String {
+        let mut groups: Vec<(&'static str, Vec<String>)> = Vec::new();
+        for mode in TravelMode::ALL {
+            let Some(name) = self.provider_name(mode) else { continue };
+            let label = mode.label().to_lowercase();
+            match groups.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, modes)) => modes.push(label),
+                None => groups.push((name, vec![label])),
+            }
+        }
+        groups.iter().map(|(name, modes)| format!("{name}: {}", modes.join(", "))).collect::<Vec<_>>().join(" · ")
+    }
+
     pub async fn plan(&self, request: &RouteRequest) -> Result<RoutePlan, RoutingError> {
         if crate::utils::geodesy::distance_m(request.origin, request.destination) < 1.0 {
             return Err(RoutingError::SamePoint);
         }
         let Some(provider) = self.providers.iter().find(|p| p.supports(request.mode)) else {
-            let reason = if request.mode == TravelMode::Transit {
-                "Mapbox Directions does not offer public transport routing and Transitous is \
-                 turned off (transit.enabled)"
-                    .to_owned()
-            } else {
-                "no configured routing provider supports it".to_owned()
-            };
-            return Err(RoutingError::Unsupported { mode: request.mode.label(), reason });
+            return Err(RoutingError::Unsupported {
+                mode: request.mode.label(),
+                reason: unsupported_reason(request.mode),
+            });
         };
         let mut plan = provider.route(request).await?;
         // A provider must never answer for another mode than requested.
@@ -540,7 +717,11 @@ mod tests {
                     transfers: None,
                 };
                 // Misbehaving on purpose: also returns a driving route.
-                Ok(RoutePlan { routes: vec![route(TravelMode::Driving), route(request.mode)], notices: vec![] })
+                Ok(RoutePlan {
+                    routes: vec![route(TravelMode::Driving), route(request.mode)],
+                    notices: vec![],
+                    attribution: "test",
+                })
             })
         }
     }
@@ -561,7 +742,7 @@ mod tests {
         let planner = RoutePlanner::new(vec![Arc::new(FakeProvider)]);
         let err = planner.plan(&request(TravelMode::Transit)).await.unwrap_err();
         assert!(matches!(err, RoutingError::Unsupported { mode: "Public transport", .. }));
-        assert!(err.to_string().contains("does not offer public transport"));
+        assert!(err.to_string().contains("no public transport routing"), "{err}");
         assert!(!planner.supports(TravelMode::Transit));
     }
 

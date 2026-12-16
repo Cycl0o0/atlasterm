@@ -2,7 +2,12 @@
 //! Drawing the interface at various terminal sizes (including resizes and
 //! sizes too small to use), without a network.
 
-use atlasterm::app::{App, AppEvent, AppParts};
+use atlasterm::api::here::HereClient;
+use atlasterm::api::key::ApiKey;
+use atlasterm::api::mapbox::ApiError;
+use atlasterm::api::tomtom::TomTomClient;
+use atlasterm::api::{MapService, ServiceKind};
+use atlasterm::app::{App, AppEvent, AppParts, Setting, TokenState};
 use atlasterm::config::Config;
 use atlasterm::geolocation::{Fix, LocationEvent, PositionSource, ProviderKind};
 use atlasterm::map::MapView;
@@ -16,7 +21,12 @@ use atlasterm::utils::LatLon;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn app(dir: &tempfile::TempDir) -> App {
     app_with(dir, true)
@@ -31,9 +41,25 @@ fn app_with(dir: &tempfile::TempDir, positioned: bool) -> App {
 /// `braille`: the terminal's font has braille characters (then the map is
 /// drawn with them rather than with half blocks).
 fn app_in(dir: &tempfile::TempDir, positioned: bool, braille: bool) -> App {
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    build(dir, positioned, braille, Vec::new()).0
+}
+
+/// The application with the receiver of its background results, and the
+/// credential files it is told to use.
+fn build(
+    dir: &tempfile::TempDir,
+    positioned: bool,
+    braille: bool,
+    credential_files: Vec<(ServiceKind, PathBuf)>,
+) -> (App, UnboundedReceiver<AppEvent>) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let notify: Notify<TileImage> = Arc::new(|_| {});
-    let tiles = TileManager::new(None, None, TileSource { style: "mapbox/streets-v12".into(), hidpi: false }, notify);
+    let tiles = TileManager::new(
+        None,
+        None,
+        TileSource::new(atlasterm::api::ServiceKind::Mapbox, "mapbox/streets-v12", false, "en"),
+        notify,
+    );
     let vector_notify: Notify<VectorTile> = Arc::new(|_| {});
     let vectors = TileManager::new(None, None, VectorSource::streets(), vector_notify);
     let caps = TerminalCaps {
@@ -46,6 +72,14 @@ fn app_in(dir: &tempfile::TempDir, positioned: bool, braille: bool) -> App {
         braille_font: braille,
         probe: None,
     };
+    // A service without a key file of its own here has none: the files in
+    // the folder the tests run in (the project's) are never read.
+    let mut credential_files = credential_files;
+    for kind in ServiceKind::ALL {
+        if !credential_files.iter().any(|(k, _)| *k == kind) {
+            credential_files.push((kind, dir.path().join(format!("absent-{}", kind.credentials_file()))));
+        }
+    }
     let config = Config::default();
     let map = MapView::new(
         Viewport::new(LatLon { lat: 44.8378, lon: -0.5792 }, 14.0),
@@ -55,17 +89,19 @@ fn app_in(dir: &tempfile::TempDir, positioned: bool, braille: bool) -> App {
         config.map.renderer,
         config.map.color,
     );
-    App::new(AppParts {
+    let app = App::new(AppParts {
         config,
         overridden: Vec::new(),
         config_path: dir.path().join("config.toml"),
         client: None,
+        credential_files,
         map,
         favorites: FavoritesStore::load(dir.path().join("favorites.json")).map_err(|e| e.to_string()),
         tx,
         positioned,
         first_fix_zoom: None,
-    })
+    });
+    (app, rx)
 }
 
 fn render(app: &mut App, width: u16, height: u16) -> String {
@@ -298,4 +334,147 @@ async fn terminals_without_images_show_the_braille_map() {
     app.repaint = false;
     app.on_terminal_event(Event::Key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)));
     assert!(app.repaint && app.dirty);
+}
+
+/// Applies background results until the answer to the check of the
+/// credentials has come.
+async fn credentials_checked(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) {
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("an answer in time").unwrap();
+        let answer = matches!(event, AppEvent::Token { .. });
+        app.on_event(event);
+        if answer {
+            return;
+        }
+    }
+}
+
+fn setting_row(app: &mut App, setting: Setting) {
+    key(app, KeyCode::Esc);
+    key(app, KeyCode::Char(','));
+    for _ in 0..Setting::ALL.len() {
+        key(app, KeyCode::Up);
+    }
+    for _ in 0..Setting::ALL.iter().position(|s| *s == setting).unwrap() {
+        key(app, KeyCode::Down);
+    }
+}
+
+#[tokio::test]
+async fn the_map_and_its_notices_follow_the_map_service() {
+    // HERE: a valid key, and the suppliers of its two kinds of tiles (the
+    // content is made up).
+    let here = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/copyright"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "copyrights": {"land": [{"label": "Survey A", "copyrightText": "Copyright Survey A", "minLevel": 11,
+                "maxLevel": 20, "boundingBoxes": [{"west": -1.0, "south": 44.0, "east": 0.0, "north": 45.0}]}]},
+            "resources": {"base": {"styles": {"explore.day": ["land"]}}}
+        })))
+        .mount(&here)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/vectortiles/copyright"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "base": [{"label": "Survey V", "alt": "Copyright Survey V", "minLevel": 9, "maxLevel": 20,
+                      "boxes": [[44.0, -1.0, 45.0, 0.0]]}]
+        })))
+        .mount(&here)
+        .await;
+    // Every vector tile is an empty one; raster tiles are not found.
+    Mock::given(path_regex(r"^/v2/vectortiles/base/mc/\d+/\d+/\d+/omv$"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&here)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, mut rx) = build(&dir, true, true, Vec::new());
+    let screen = render(&mut app, 120, 40);
+    assert!(screen.contains("no Mapbox token") && screen.contains("© Mapbox © OpenStreetMap"), "{screen}");
+
+    let key_of = |text, service| ApiKey::parse(text, service).unwrap();
+    let client = HereClient::with_base_url(
+        key_of("Zx3kQ9-a_bCdEfGhIjKlMnOpQrStUvWxYz012345678", "HERE"),
+        Duration::from_secs(5),
+        &here.uri(),
+    );
+    // What Mapbox found before the switch does not stay under HERE's name,
+    // and its answers still on their way are not taken for HERE's.
+    app.select_point(LatLon { lat: 44.84, lon: -0.57 }, Some("A point".into()), None);
+    app.set_service(MapService::Here(client.unwrap()));
+    assert_eq!((app.service(), &app.token), (ServiceKind::Here, &TokenState::Checking));
+    let mapbox_categories = vec![atlasterm::api::search::Category { id: "cafe".into(), name: "Café".into() }];
+    app.on_event(AppEvent::Categories { service: ServiceKind::Mapbox, result: Ok(mapbox_categories) });
+    assert!(app.places.categories.ready().is_none());
+    let selection = app.selection.as_ref().expect("the point stays selected");
+    assert!(selection.reverse.is_loading() && selection.nearby.is_loading(), "looked up again with HERE");
+    let screen = render(&mut app, 120, 40);
+    assert!(screen.contains("HERE …") && screen.contains("HERE map data · braille"), "{screen}");
+    credentials_checked(&mut app, &mut rx).await;
+    assert_eq!(app.token, TokenState::Valid);
+    // The text map is drawn from the vector tiles: their supplier here.
+    let screen = render(&mut app, 120, 40);
+    assert!(screen.contains("HERE ✓"), "{screen}");
+    assert!(screen.contains(" HERE, Survey V ") && !screen.contains("Mapbox"), "{screen}");
+    // Far from the supplier's area, HERE alone.
+    let bordeaux = app.map.viewport().center();
+    app.map.viewport_mut().set_center(LatLon { lat: 10.0, lon: 20.0 });
+    assert!(!render(&mut app, 120, 40).contains("Survey"));
+    app.map.viewport_mut().set_center(bordeaux);
+    // Maps of images have the suppliers of their style.
+    setting_row(&mut app, Setting::Renderer);
+    key(&mut app, KeyCode::Right);
+    let screen = render(&mut app, 120, 40);
+    assert!(screen.contains("HERE explore.day · half-blocks") && screen.contains(" HERE, Survey A "), "{screen}");
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('a'));
+    let about = render(&mut app, 120, 40);
+    assert!(about.contains("Supplier terms and notices") && about.contains("Survey A: Copyright Survey A"), "{about}");
+    assert!(about.contains("HERE Raster Tile, Vector Tile"), "{about}");
+
+    // TomTom: the caption its Copyrights API gives is the notice.
+    let tomtom = MockServer::start().await;
+    Mock::given(path("/maps/orbis/copyrights/caption.json"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"copyrightsCaption": "©Example Maps, ©OpenStreetMap"})),
+        )
+        .mount(&tomtom)
+        .await;
+    let client = TomTomClient::with_base_url(
+        key_of("AbCdEfGhIjKlMnOpQrStUvWxYz012345", "TomTom"),
+        Duration::from_secs(5),
+        &tomtom.uri(),
+    );
+    app.set_service(MapService::TomTom(client.unwrap()));
+    // A late answer about the service used before is not this one's.
+    app.on_event(AppEvent::Token { service: ServiceKind::Here, result: Err(ApiError::Unauthorized("late".into())) });
+    assert_eq!(app.token, TokenState::Checking);
+    assert!(render(&mut app, 120, 40).contains("© TomTom © OpenStreetMap"), "the notice before the caption is known");
+    credentials_checked(&mut app, &mut rx).await;
+    let about = render(&mut app, 120, 40);
+    assert!(about.contains("TomTom ✓") && about.contains("©Example Maps, ©OpenStreetMap"), "{about}");
+    assert!(about.contains("© TomTom. All rights reserved.") && !about.contains("Survey"), "{about}");
+    // TomTom's routing is not used: the service that needs no key routes.
+    let routing = app.planner.as_ref().map(|p| p.summary()).unwrap_or_default();
+    assert_eq!(routing, "Valhalla: driving, walking, cycling · Transitous: public transport");
+}
+
+#[tokio::test]
+async fn a_service_without_credentials_is_not_switched_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _rx) = build(&dir, true, false, Vec::new());
+    let _ = render(&mut app, 120, 40);
+    setting_row(&mut app, Setting::Service);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.service(), ServiceKind::Mapbox);
+    let screen = render(&mut app, 120, 40);
+    assert!(screen.contains("No other map service can be used"), "{screen}");
+    // A key file that cannot be a key is refused with its reason, and the
+    // key itself is not shown.
+    std::fs::write(dir.path().join("absent-here.api"), "qwertz\n").unwrap();
+    key(&mut app, KeyCode::Right);
+    let status = app.status.as_ref().map(|s| s.text.clone()).unwrap_or_default();
+    assert!(status.contains("HERE: the HERE API key is malformed") && !status.contains("qwertz"), "{status}");
+    assert_eq!(app.service(), ServiceKind::Mapbox);
 }

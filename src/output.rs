@@ -14,8 +14,6 @@ use crate::storage::Favorite;
 use crate::utils::LatLon;
 use serde::Serialize;
 
-pub const MAPBOX_ATTRIBUTION: &str = "© Mapbox © OpenStreetMap";
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Point {
     pub lat: f64,
@@ -126,7 +124,7 @@ pub struct AddressOut {
 }
 
 impl AddressOut {
-    pub fn new(point: LatLon, result: &ReverseGeocode) -> Self {
+    pub fn new(point: LatLon, result: &ReverseGeocode, attribution: &'static str) -> Self {
         let best = result.best();
         let c = best.map(|b| &b.context);
         AddressOut {
@@ -144,7 +142,7 @@ impl AddressOut {
             country: c.and_then(|c| c.country.clone()),
             country_code: c.and_then(|c| c.country_code.clone()),
             matched: best.map(|b| b.feature_type.clone()),
-            attribution: MAPBOX_ATTRIBUTION,
+            attribution,
         }
     }
 }

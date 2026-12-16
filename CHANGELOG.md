@@ -4,6 +4,96 @@ All notable changes to AtlasTerm are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **HERE, TomTom and Esri as map services**, beside Mapbox. One service is
+  used at a time, chosen in Settings › *Map service*, with `map.service` or
+  with `--service mapbox|here|tomtom|esri`; it can be changed while the map
+  is open. Each needs its own credentials file: `mapbox.api`, `here.api`
+  (`--here-key-file`, `here.key_file`), `tomtom.api` (`--tomtom-key-file`,
+  `tomtom.key_file`) or `arcgis.api` (`--esri-key-file`,
+  `esri.key_file`). The interface, every command
+  and the MCP server work with each of them and give results of the same
+  shape. Without usable credentials for the configured service, another
+  one whose credentials are found is used for the session, with a notice.
+  - HERE: maps as images (Raster Tile API, nine styles) and braille and
+    ASCII maps (Vector Tile API), search, addresses, businesses by name and
+    by category (HERE's category system), routes with HERE Routing (driving
+    with or without live traffic, walking, cycling, alternatives) and
+    navigation on them, the places within 60 m of a point, and its
+    elevation from HERE's terrain tiles.
+  - TomTom (Orbis Maps): maps as images (light, dark, satellite) and
+    braille and ASCII maps (Orbis vector tiles), search, addresses,
+    businesses by name and by kind of place, and the elevation of a point
+    from TomTom's terrain tiles. TomTom's routing is not used.
+  - Esri (ArcGIS Location Platform): maps as images (Static Basemap Tiles,
+    nineteen styles, and World Imagery) and braille and ASCII maps (World
+    Basemap v2 vector tiles), search, addresses, businesses by name and by
+    category (the geocoder's categories), routes with ArcGIS Routing
+    (driving with or without live traffic, walking; cycling from the
+    routing service that needs no key) and navigation on them, the places
+    within 60 m of a point, and its elevation from Esri's elevation
+    service. The district of a city is shown as the area of an address
+    where Esri has no neighbourhood.
+- What is at and near a point with HERE, TomTom and Esri, as with Mapbox:
+  the land use or cover, water and building the point is in, the named
+  roads, waterways, places and stops within 60 m, and the nearest named
+  locality, read from the service's vector tile under the point. TomTom's
+  places nearby come from it; HERE's and Esri's from their searches (the
+  eight nearest).
+- Routes without a key: where the map service gives none (TomTom, and
+  cycling with Esri), or without any credentials, driving, walking and
+  cycling routes come from a
+  public Valhalla server (FOSSGIS), with their own notice. `[fallback]` in
+  the configuration turns this off or names another server. `atlasterm
+  route` between coordinates now works without credentials.
+- Notices of each service on the map and in the About view: for HERE, the
+  data suppliers of the area and zoom level in view, from the lists HERE
+  publishes (fetched again every 24 hours); for TomTom, the caption of its
+  Copyrights API and its Orbis notice; for Esri, "Powered by Esri" and the
+  sources of its map data or imagery.
+- `here.api.example`, `tomtom.api.example` and `arcgis.api.example`.
+
+### Changed
+
+- The header names the map service and the state of its credentials
+  (`Mapbox ✓`, `HERE API key rejected`) instead of `Token ✓`. Credentials
+  that could not be checked at startup are checked again every ten minutes.
+- Configuration layout: the language of names and instructions is
+  `map.language` (it was `mapbox.language`), and Mapbox's styles are
+  `mapbox.style` and `mapbox.graphics_style` (they were in `[map]`), like
+  those of `[here]`, `[tomtom]` and `[esri]`. Files written by earlier versions are
+  still read, and written back in the new layout by the Settings view.
+  Earlier versions cannot read a file written by this one.
+- Text maps place the most important points of interest first, then the
+  names of streets, then the other points where room is left, so that
+  streets keep their names where a service has many points; road numbers
+  are limited to what keeps the map legible.
+- A tile is kept on disk only when its response says for how long; the
+  satellite images of HERE and Esri's imagery are never kept, as their
+  terms require.
+- The point information lists up to 20 features around the point (it
+  listed 14), and the places found by a search there are prefixed
+  `Place:`, like Mapbox's.
+- `atlasterm categories` prints a category once when its id is its name
+  (Esri's).
+- The route planner says why a travel mode is not available, and names the
+  services that plan routes; the MCP server's instructions name the
+  services in use.
+- "not provided by Mapbox" in business details reads "not provided".
+
+### Fixed
+
+- Business search by category with Mapbox failed with "unknown field
+  `types`": the Search Box API now refuses a filter that AtlasTerm sent
+  with category requests.
+- Error messages that Mapbox sends one level deeper in its answer are
+  shown as text instead of raw JSON.
+- Settings: the labels *Graphics style* and *Notifications* touched their
+  values.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

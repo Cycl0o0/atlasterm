@@ -2,8 +2,8 @@
 //! Turning what a user (or a script, or an assistant) types into a point:
 //! `here`, `LAT,LON`, a map link, or a place name to search for.
 
-use crate::api::mapbox::MapboxClient;
 use crate::api::search::{self, SearchParams};
+use crate::api::{MapService, ServiceKind};
 use crate::links;
 use crate::output::NamedPoint;
 use crate::utils::LatLon;
@@ -16,7 +16,10 @@ pub type Locator<'a> = &'a (dyn Fn() -> Pin<Box<dyn Future<Output = Result<LatLo
 
 /// What a place can be resolved with.
 pub struct Resolver<'a> {
-    pub mapbox: Option<&'a MapboxClient>,
+    /// The map service in use, when its credentials are there.
+    pub service: Option<&'a MapService>,
+    /// The service whose credentials a search needs.
+    pub needs: ServiceKind,
     pub language: &'a str,
     pub timeout: Duration,
     /// Search results are biased towards this point.
@@ -72,7 +75,14 @@ impl Resolver<'_> {
     }
 
     async fn search(&self, text: &str) -> Result<NamedPoint, String> {
-        let client = self.mapbox.ok_or("searching for a place needs a Mapbox token (mapbox.api)")?;
+        let client = self.service.ok_or_else(|| {
+            format!(
+                "searching for a place needs a {} {} ({})",
+                self.needs.label(),
+                self.needs.credentials_name(),
+                self.needs.credentials_file()
+            )
+        })?;
         let params = SearchParams {
             proximity: self.near,
             bbox: None,
@@ -97,7 +107,14 @@ mod tests {
     use super::*;
 
     fn resolver<'a>(locate: Option<Locator<'a>>) -> Resolver<'a> {
-        Resolver { mapbox: None, language: "en", timeout: Duration::from_secs(1), near: None, locate }
+        Resolver {
+            service: None,
+            needs: ServiceKind::Mapbox,
+            language: "en",
+            timeout: Duration::from_secs(1),
+            near: None,
+            locate,
+        }
     }
 
     #[tokio::test]

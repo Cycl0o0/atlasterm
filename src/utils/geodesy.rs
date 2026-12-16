@@ -46,9 +46,54 @@ pub fn bbox_around(center: LatLon, radius_m: f64) -> Option<[f64; 4]> {
     Some([min_lon, south.lat, max_lon, north.lat])
 }
 
+/// A rectangle on the map, in degrees. It crosses the antimeridian when
+/// `west` is greater than `east`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    pub south: f64,
+    pub west: f64,
+    pub north: f64,
+    pub east: f64,
+}
+
+impl Bounds {
+    /// Whether the two rectangles have a point in common.
+    pub fn overlaps(&self, other: &Bounds) -> bool {
+        if self.south > other.north || other.south > self.north {
+            return false;
+        }
+        match (self.west <= self.east, other.west <= other.east) {
+            (true, true) => self.west <= other.east && other.west <= self.east,
+            (true, false) => self.east >= other.west || self.west <= other.east,
+            (false, true) => other.east >= self.west || other.west <= self.east,
+            // Both contain the antimeridian.
+            (false, false) => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounds_overlap() {
+        let b = |south, west, north, east| Bounds { south, west, north, east };
+        let france = b(41.0, -5.5, 51.5, 9.8);
+        assert!(france.overlaps(&b(44.7, -0.7, 44.9, -0.4)));
+        assert!(b(44.7, -0.7, 44.9, -0.4).overlaps(&france));
+        // Touching edges count; apart in latitude or longitude do not.
+        assert!(france.overlaps(&b(51.5, 0.0, 60.0, 1.0)));
+        assert!(!france.overlaps(&b(52.0, 0.0, 60.0, 1.0)));
+        assert!(!france.overlaps(&b(44.0, 10.0, 45.0, 12.0)));
+        // Across the antimeridian: Fiji's waters against either side of it.
+        let fiji = b(-21.0, 176.0, -12.0, -178.0);
+        assert!(fiji.overlaps(&b(-18.0, 178.0, -17.0, 179.0)));
+        assert!(fiji.overlaps(&b(-18.0, -179.5, -17.0, -179.0)));
+        assert!(b(-18.0, -179.5, -17.0, -179.0).overlaps(&fiji));
+        assert!(!fiji.overlaps(&b(-18.0, 0.0, -17.0, 10.0)));
+        assert!(fiji.overlaps(&b(-20.0, 170.0, -15.0, -170.0)));
+    }
 
     #[test]
     fn distance_matches_geographiclib() {

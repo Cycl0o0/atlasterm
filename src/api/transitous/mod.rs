@@ -286,8 +286,10 @@ pub fn decode_polyline(text: &str, precision: u32) -> Vec<LatLon> {
     };
     while i < bytes.len() {
         let (Some(dlat), Some(dlon)) = (next(&mut i), next(&mut i)) else { break };
-        lat += dlat;
-        lon += dlon;
+        // Whatever the text holds, the sums stay numbers (a point out of
+        // the world is left out below).
+        lat = lat.wrapping_add(dlat);
+        lon = lon.wrapping_add(dlon);
         if let Ok(p) = LatLon::new(lat as f64 / factor, lon as f64 / factor) {
             out.push(p);
         }

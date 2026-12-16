@@ -4,9 +4,10 @@
 //! route and arriving; and the platform's voice and notifications.
 //!
 //! Mapbox routes carry localized spoken instructions, each to be said a
-//! given distance before the next maneuver. Public transport itineraries
-//! (and steps without spoken instructions) get instructions made from their
-//! steps: the step itself when it starts, and the next one as it nears.
+//! given distance before the next maneuver. The routes of the other
+//! services and public transport itineraries (steps without spoken
+//! instructions) get instructions made from their steps: the step itself
+//! when it starts, and the next one as it nears.
 
 use crate::routing::{Route, TravelMode};
 use crate::utils::LatLon;
@@ -310,9 +311,10 @@ fn run_helper(program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<(), 
 /// say (macOS), spd-say or espeak (Linux and others), Windows speech.
 pub fn speak(text: &str) -> Result<(), String> {
     if cfg!(target_os = "android") {
-        run_helper("termux-tts-speak", &[text], &[])
+        // `--`: an instruction is never read as an option.
+        run_helper("termux-tts-speak", &["--", text], &[])
     } else if cfg!(target_os = "macos") {
-        run_helper("say", &[text], &[])
+        run_helper("say", &["--", text], &[])
     } else if cfg!(windows) {
         // The text travels in the environment, never inside the script.
         let script = "Add-Type -AssemblyName System.Speech; \

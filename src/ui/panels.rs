@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The information panel: one renderer per view.
 
+use crate::api::nearby::{self, Elevation};
 use crate::api::search::Place;
+use crate::api::{MapService, Notices, ServiceKind};
 use crate::app::{
     ADDRESS_ACCURACY_M, App, Editing, Endpoint, Focus, ListHit, ListTarget, Loadable, PLACES_FORM_ROWS,
     ROUTE_FORM_ROWS, Setting, View,
 };
 use crate::geolocation::{PositionSource, ProviderChoice};
 use crate::map::projection::{self, TileId};
+use crate::routing::TravelMode;
 use crate::ui::input::TextInput;
 use crate::ui::theme::Theme;
 use crate::utils::format::{self, Units};
@@ -18,7 +21,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
-const NOT_PROVIDED: &str = "not provided by Mapbox";
+const NOT_PROVIDED: &str = "not provided";
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
     let focused = app.focus == Focus::Panel || app.editing.is_some();
@@ -177,7 +180,7 @@ fn human_type(feature_type: &str) -> &str {
     }
 }
 
-/// Details of a Search Box result. Missing business information is shown
+/// Details of a search result. Missing business information is shown
 /// as such, distinct from data reported as absent (e.g. a closed day).
 fn place_lines(theme: &Theme, place: &Place, reference: Option<(LatLon, &str)>, units: Units) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from(Span::styled(format!(" {}", place.name), theme.strong()))];
@@ -319,7 +322,10 @@ fn info(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             lines.push(Line::from(Span::styled(format!(" Address lookup failed: {e}"), theme.error())))
         }
         Loadable::Ready(r) => match r.best() {
-            None => lines.push(note(theme, "No address here: Mapbox has no geocoding result for this point.")),
+            None => lines.push(note(
+                theme,
+                format!("No address here: {} has no geocoding result for this point.", app.service().label()),
+            )),
             Some(best) => {
                 let c = &best.context;
                 let field = |lines: &mut Vec<Line<'static>>, label: &str, value: Option<&str>| match value {
@@ -377,15 +383,24 @@ fn info(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             lines.push(Line::from(Span::styled(format!(" Nearby features unavailable: {e}"), theme.error())))
         }
         Loadable::Ready(s) => {
-            match s.elevation_band_m {
-                Some((lo, hi)) => lines.push(kv(theme, "Elevation", format!("≈ {lo}–{hi} m (terrain contours)"))),
+            match s.elevation {
+                Some(Elevation::Band(lo, hi)) => {
+                    lines.push(kv(theme, "Elevation", format!("≈ {lo}–{hi} m (terrain contours)")))
+                }
+                Some(Elevation::Height(h)) => lines.push(kv(theme, "Elevation", format!("≈ {h:.0} m (terrain model)"))),
                 None => lines.push(kv_missing(theme, "Elevation", "no terrain data here")),
             }
-            if s.features.is_empty() {
-                lines.push(note(theme, "No named map features within 60 m."));
+            match &s.features {
+                Some(features) if features.is_empty() => {
+                    lines.push(note(theme, format!("No named map features within {} m.", nearby::RADIUS_M)))
+                }
+                Some(_) => {}
+                None => {
+                    lines.push(note(theme, format!("{} does not tell what is near a point.", app.service().label())))
+                }
             }
             let width = area.width.saturating_sub(12) as usize;
-            for (text, distance) in s.features.iter().take(14) {
+            for (text, distance) in s.features.iter().flatten().take(20) {
                 let at = if *distance < 1.0 { "here".to_owned() } else { format::distance(*distance, units) };
                 lines.push(Line::from(vec![
                     Span::styled(format!(" {at:>6} "), theme.dim()),
@@ -599,7 +614,15 @@ fn places(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             results,
             vec![note(
                 theme,
-                "Search businesses by name, by category, or both, around your position, the selected point or the map center. Results come from the Mapbox Search Box API.",
+                format!(
+                    "Search businesses by name, by category, or both, around your position, the selected point or the map center. Results come from {}.",
+                    match app.service() {
+                        ServiceKind::Mapbox => "the Mapbox Search Box API",
+                        ServiceKind::Here => "HERE Geocoding & Search",
+                        ServiceKind::TomTom => "TomTom Places Search",
+                        ServiceKind::Esri => "the ArcGIS Geocoding service",
+                    }
+                ),
             )],
             0,
         ),
@@ -679,9 +702,6 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         return;
     }
 
-    let [form, summary, steps] =
-        Layout::vertical([Constraint::Length(ROUTE_FORM_ROWS as u16), Constraint::Length(6), Constraint::Fill(1)])
-            .areas(area);
     let waypoint = |w: &Option<crate::app::Waypoint>| {
         w.as_ref().map_or("not set (Enter to search, ←→ quick picks)".to_owned(), |w| w.label.clone())
     };
@@ -698,7 +718,7 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
                 format!("◂ {} ▸", app.route.mode.label()),
                 if supported { theme.text() } else { theme.warning() },
             ),
-            Span::styled(if supported { "" } else { "  not available with Mapbox" }, theme.warning()),
+            Span::styled(if supported { "" } else { "  not available" }, theme.warning()),
         ]),
         Line::from(Span::styled(
             if app.route.plan.is_loading() {
@@ -709,13 +729,17 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             theme.accent(),
         )),
     ];
-    let selected = (app.route.cursor < ROUTE_FORM_ROWS).then_some(app.route.cursor);
-    selectable_list(frame, app, form, rows, selected, (ListTarget::RouteRows, 0), theme);
-
     let mut lines = Vec::new();
     match &app.route.plan {
+        Loadable::Idle if !supported => lines.push(Line::from(Span::styled(
+            format!(" {}: {}.", app.route.mode.label(), crate::routing::unsupported_reason(app.route.mode)),
+            theme.warning(),
+        ))),
         Loadable::Idle => {
-            lines.push(note(theme, "Set the origin and destination here, or with o / d on a selected point, search result, business or favorite. Driving (with or without live traffic), walking and cycling use Mapbox Directions."));
+            lines.push(note(theme, "Set the origin and destination here, or with o / d on a selected point, search result, business or favorite."));
+            if let Some(planner) = &app.planner {
+                lines.push(note(theme, planner.summary()));
+            }
         }
         Loadable::Loading => {
             let provider = app.planner.as_ref().and_then(|p| p.provider_name(app.route.mode)).unwrap_or("the router");
@@ -746,6 +770,10 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
                 if !r.summary.is_empty() {
                     lines.push(note(theme, format!("via {}", r.summary)));
                 }
+                // Routes from another service than the map's carry its notice.
+                if plan.attribution != app.service().attribution() {
+                    lines.push(note(theme, plan.attribution));
+                }
                 for n in &plan.notices {
                     lines.push(Line::from(Span::styled(format!(" ▲ {n}"), theme.warning())));
                 }
@@ -755,6 +783,18 @@ fn route(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             }
         }
     }
+    // The summary takes the rows its lines need once wrapped, within limits.
+    let width = area.width.max(1) as usize;
+    let wrapped: usize = lines.iter().map(|l| l.width().max(1).div_ceil(width)).sum();
+    let summary_rows = wrapped.clamp(6, 10).min(area.height.saturating_sub(ROUTE_FORM_ROWS as u16 + 3) as usize).max(3);
+    let [form, summary, steps] = Layout::vertical([
+        Constraint::Length(ROUTE_FORM_ROWS as u16),
+        Constraint::Length(summary_rows as u16),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    let selected = (app.route.cursor < ROUTE_FORM_ROWS).then_some(app.route.cursor);
+    selectable_list(frame, app, form, rows, selected, (ListTarget::RouteRows, 0), theme);
     paragraph(frame, summary, lines, 0);
 
     if let Some(route) = app.route.plan.ready().and_then(|p| p.routes.get(app.route.selected_route)).cloned() {
@@ -971,14 +1011,15 @@ fn position_address(app: &App, theme: &Theme) -> Vec<Line<'static>> {
     match &state.result {
         Loadable::Ready(r) => match r.label() {
             Some(address) => vec![kv(theme, "Address", address)],
-            None => vec![kv_missing(theme, "Address", "Mapbox has no address here")],
+            None => vec![kv_missing(theme, "Address", &format!("{} has no address here", app.service().label()))],
         },
         Loadable::Failed(e) => vec![Line::from(Span::styled(format!(" Address lookup failed: {e}"), theme.error()))],
         Loadable::Idle | Loadable::Loading if state.is_pending() => {
             vec![loading(app, theme, "Looking up the address…")]
         }
         Loadable::Idle | Loadable::Loading if app.client.is_none() => {
-            vec![kv_missing(theme, "Address", "needs a valid Mapbox token")]
+            let service = app.service();
+            vec![kv_missing(theme, "Address", &format!("needs a {} {}", service.label(), service.credentials_name()))]
         }
         Loadable::Idle | Loadable::Loading => Vec::new(),
     }
@@ -1141,10 +1182,15 @@ fn favorites(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
 
 fn setting_label(setting: Setting) -> (&'static str, &'static str) {
     match setting {
-        Setting::Style => ("Map style", "Mapbox style of maps drawn with half blocks."),
-        Setting::GraphicsStyle => {
-            ("Graphics style", "Mapbox style of maps drawn with kitty, iTerm2 or Sixel graphics (full resolution).")
-        }
+        Setting::Service => (
+            "Map service",
+            "Where maps, search, addresses and businesses come from: Mapbox, HERE or TomTom (each needs its key file).",
+        ),
+        Setting::Style => ("Map style", "The service's style of maps drawn with half blocks."),
+        Setting::GraphicsStyle => (
+            "Graphics style",
+            "The service's style of maps drawn with kitty, iTerm2 or Sixel graphics (full resolution).",
+        ),
         Setting::Renderer => (
             "Renderer",
             "auto: images where the terminal shows them, else the braille map. Lists what this terminal can show.",
@@ -1152,13 +1198,13 @@ fn setting_label(setting: Setting) -> (&'static str, &'static str) {
         Setting::Colors => ("Colors", "Color depth of maps drawn with characters."),
         Setting::Units => ("Units", "Distances and speeds."),
         Setting::TravelMode => ("Travel mode", "Default mode of the route planner."),
-        Setting::Alternatives => ("Alternatives", "Ask Mapbox for alternative routes (not for walking)."),
+        Setting::Alternatives => ("Alternatives", "Ask for alternative routes (Mapbox has none for walking)."),
         Setting::Voice => ("Voice", "Speak navigation instructions (termux-tts-speak, say, spd-say/espeak, Windows)."),
         Setting::Notifications => ("Notifications", "Show the next navigation instruction as a system notification."),
         Setting::Provider => ("Geolocation", "Position provider; auto tries gpsd, NMEA, system service, IP."),
         Setting::IpFallback => ("IP fallback", "Use the approximate IP position when nothing better works."),
         Setting::LookupAddress => {
-            ("My address", "Look up the address of a precise position; sends the position to Mapbox.")
+            ("My address", "Look up the address of a precise position; sends the position to the map service.")
         }
         Setting::Mouse => ("Mouse", "Mouse capture: click, drag and wheel on the map."),
         Setting::ShareLink => ("Share links", "Kind of link copied with k: openstreetmap, google, apple or geo."),
@@ -1178,7 +1224,7 @@ fn settings(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         .map(|s| {
             let (label, _) = setting_label(*s);
             Line::from(vec![
-                Span::styled(format!(" {label:<13}"), theme.dim()),
+                Span::styled(format!(" {label:<15}"), theme.dim()),
                 Span::styled(app.setting_value(*s), theme.text()),
             ])
         })
@@ -1246,13 +1292,7 @@ fn help(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
 }
 
 fn about(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
-    let v = app.map.viewport();
-    let feedback = format!(
-        "https://apps.mapbox.com/feedback/#/{:.5}/{:.5}/{:.0}",
-        v.center().lon,
-        v.center().lat,
-        v.zoom().round()
-    );
+    let service = app.service();
     let cache = app
         .map
         .tiles()
@@ -1272,23 +1312,109 @@ fn about(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             "Copyright © 2026 Cycl0o0. This program comes with ABSOLUTELY NO WARRANTY. It is free software: you may redistribute and modify it under the terms of the AGPL v3.0 (see the LICENSE file).",
         ),
         section(theme, "Map data"),
-        note(theme, "© Mapbox  https://www.mapbox.com/about/maps"),
-        note(theme, "© OpenStreetMap contributors  https://www.openstreetmap.org/copyright"),
     ];
-    if app.map.tiles().source().is_satellite() {
-        lines.push(note(theme, "© Maxar  https://www.maxar.com"));
+    lines.extend(map_data_notices(app, theme));
+    lines.push(section(theme, "Services"));
+    lines.push(note(
+        theme,
+        match service {
+            ServiceKind::Mapbox => {
+                "Mapbox Static Tiles, Vector Tiles, Search Box, Geocoding, Directions and Tilequery APIs."
+            }
+            ServiceKind::Here => "HERE Raster Tile, Vector Tile, Geocoding & Search and Routing APIs.",
+            ServiceKind::TomTom => "TomTom Orbis Maps: Map Display, Places Search and Reverse Geocoding APIs.",
+            ServiceKind::Esri => {
+                "ArcGIS Location Platform: Basemap Styles, Static Basemap Tiles, Geocoding, Routing and Elevation services."
+            }
+        },
+    ));
+    if let Some(planner) = &app.planner {
+        lines.push(note(theme, format!("Routing: {}", planner.summary())));
+    }
+    if app.planner.as_ref().is_some_and(|p| p.provider_name(TravelMode::Driving) == Some("Valhalla")) {
+        lines.push(note(theme, crate::api::valhalla::ATTRIBUTION));
+    }
+    if app.transit.is_some() {
+        lines.push(note(theme, crate::api::transitous::ATTRIBUTION));
     }
     lines.extend([
-        note(theme, "Improve this map:"),
-        note(theme, feedback),
-        section(theme, "Services"),
-        note(theme, "Mapbox Static Tiles, Search Box, Geocoding, Directions and Tilequery APIs."),
         note(theme, "IP positioning (when used): BeaconDB, https://beacondb.net"),
         section(theme, "This session"),
         kv(theme, "Renderer", format!("{} · {}{cell}", app.map.mode().label(), app.map.depth().label())),
-        kv(theme, "Token", app.client.as_ref().map(|c| c.token().redacted()).unwrap_or_else(|| "none".into())),
+        kv(theme, "Map service", service.label().to_owned()),
+        kv(
+            theme,
+            if service == ServiceKind::Mapbox { "Token" } else { "Key" },
+            app.client.as_ref().map(MapService::credentials).unwrap_or_else(|| "none".into()),
+        ),
         kv(theme, "Config", app.config_path.display().to_string()),
         kv(theme, "Tile cache", cache),
     ]);
     paragraph(frame, area, lines, app.scroll);
+}
+
+/// The notices of the map service in use, as it asks for them.
+fn map_data_notices(app: &App, theme: &Theme) -> Vec<Line<'static>> {
+    let service = app.service();
+    let mut lines = Vec::new();
+    match service {
+        ServiceKind::Mapbox => {
+            let v = app.map.viewport();
+            lines.push(note(theme, "© Mapbox  https://www.mapbox.com/about/maps"));
+            lines.push(note(theme, "© OpenStreetMap contributors  https://www.openstreetmap.org/copyright"));
+            if !app.map.mode().is_text() && app.map.tiles().source().is_satellite() {
+                lines.push(note(theme, "© Maxar  https://www.maxar.com"));
+            }
+            lines.push(note(theme, "Improve this map:"));
+            lines.push(note(
+                theme,
+                format!(
+                    "https://apps.mapbox.com/feedback/#/{:.5}/{:.5}/{:.0}",
+                    v.center().lon,
+                    v.center().lat,
+                    v.zoom().round()
+                ),
+            ));
+        }
+        ServiceKind::Here => {
+            lines.push(note(theme, app.attribution()));
+            lines.push(note(
+                theme,
+                "Supplier terms and notices: https://legal.here.com/en-gb/terms/general-content-supplier-terms-and-notices",
+            ));
+            // The suppliers of what the map shows now, in their own words.
+            for credit in app.supplier_credits() {
+                if credit.notice.is_empty() || credit.notice == credit.label {
+                    lines.push(note(theme, credit.label));
+                } else {
+                    lines.push(note(theme, format!("{}: {}", credit.label, credit.notice)));
+                }
+            }
+        }
+        ServiceKind::TomTom => {
+            lines.push(note(theme, app.attribution()));
+            lines.push(note(
+                theme,
+                "© TomTom. All rights reserved. This material is proprietary and the subject of copyright protection, database right protection, and other intellectual property rights owned by TomTom or its suppliers. The use of this material is subject to the terms of a license agreement. Any unauthorized copying or disclosure of this material will lead to criminal and civil liabilities.",
+            ));
+            lines.push(note(
+                theme,
+                "© OpenStreetMap contributors. This data is licensed under the terms of the Open Database License (ODbL) available at https://opendatacommons.org/licenses/odbl/1-0/. More information can be found here at: https://www.openstreetmap.org/copyright/en. To the extent that you create a browsable electronic map using this product, you are further required to comply with the provisions of https://www.openstreetmap.org/copyright/en.",
+            ));
+        }
+        ServiceKind::Esri => {
+            lines.push(note(theme, "Powered by Esri  https://www.esri.com"));
+            match &app.notices {
+                Some(Notices::Esri(sources)) => {
+                    lines.push(note(theme, format!("Map data: {}", sources.map)));
+                    if let Some(imagery) = &sources.imagery {
+                        lines.push(note(theme, format!("Imagery: {imagery}")));
+                    }
+                }
+                _ => lines.push(note(theme, "The suppliers of the map data are named once the API key is checked.")),
+            }
+            lines.push(note(theme, "© OpenStreetMap contributors  https://www.openstreetmap.org/copyright"));
+        }
+    }
+    lines
 }

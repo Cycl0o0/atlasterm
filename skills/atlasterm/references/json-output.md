@@ -4,6 +4,16 @@ Every command run with `--json` prints one JSON document. Optional fields
 are left out when unknown. Coordinates are `lat` and `lon` in decimal
 degrees; distances are meters, durations seconds, and times RFC 3339 in UTC.
 
+The shapes are the same whichever map service answers (Mapbox, HERE,
+TomTom or Esri). `attribution` names the service that gave the data, and is
+to be shown with it: `© Mapbox © OpenStreetMap`, `© 2026 HERE` (with the
+current year), `© TomTom © OpenStreetMap`, `Powered by Esri`; for routes
+without a key,
+`Routes: Valhalla (FOSSGIS) · Data © OpenStreetMap contributors (ODbL),
+openstreetmap.org/fixthemap`; for public transport, Transitous. Some fields
+exist with some services only: `rating` with Mapbox; `categories` are the
+service's own words.
+
 ## `geocode`, `places`
 
 ```json
@@ -85,9 +95,22 @@ coarser than 1 km. `address` appears with `--address`.
 ```
 
 `mode` is `driving`, `driving-traffic`, `walking`, `cycling` or `transit`.
-Only public transport routes have `departure`, `arrival`, `transfers` and
-`legs`; leg modes are `WALK`, `BUS`, `TRAM`, `SUBWAY`, `RAIL`, `FERRY`, …
-For public transport, `attribution` names Transitous.
+`provider` is `Mapbox Directions`, `HERE Routing`, `Valhalla` or
+`Transitous`. Only public transport routes have `departure`, `arrival`,
+`transfers` and `legs`; leg modes are `WALK`, `BUS`, `TRAM`, `SUBWAY`,
+`RAIL`, `FERRY`, … `attribution` is that of the service that planned the
+route.
+
+## `categories`
+
+```json
+[ { "id": "pharmacy", "name": "Pharmacy" } ]
+```
+
+The ids are those of the map service in use: words with Mapbox and TomTom
+(`cafe`, `pharmacy`), numbers with HERE (`100-1100`, `600-6400-0070`),
+English names with Esri (`Coffee Shop`, `Pharmacy`), for which `id` and
+`name` are the same.
 
 ## `departures`
 

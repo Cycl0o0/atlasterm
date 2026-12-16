@@ -67,7 +67,7 @@ jobs:
         run: |
           name="atlasterm-$GITHUB_REF_NAME-${{ matrix.target }}"
           mkdir -p dist "$name"
-          cp "target/${{ matrix.target }}/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+          cp "target/${{ matrix.target }}/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example here.api.example tomtom.api.example arcgis.api.example "$name/"
           cp packaging/linux/atlasterm.desktop packaging/linux/geoclue-atlasterm.conf "$name/"
           cp -R skills "$name/"
           tar -czf "dist/$name.tar.gz" "$name"
@@ -112,7 +112,7 @@ jobs:
           for target in aarch64-apple-darwin x86_64-apple-darwin universal-apple-darwin; do
             name="atlasterm-$GITHUB_REF_NAME-$target"
             mkdir -p "$name"
-            cp "target/$target/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+            cp "target/$target/release/atlasterm" README.md LICENSE CHANGELOG.md mapbox.api.example here.api.example tomtom.api.example arcgis.api.example "$name/"
             cp -R skills "$name/"
             tar -czf "dist/$name.tar.gz" "$name"
           done
@@ -149,7 +149,7 @@ jobs:
         run: |
           $name = "atlasterm-$env:GITHUB_REF_NAME-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path dist, $name | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/atlasterm.exe", README.md, LICENSE, CHANGELOG.md, mapbox.api.example -Destination $name
+          Copy-Item "target/${{ matrix.target }}/release/atlasterm.exe", README.md, LICENSE, CHANGELOG.md, mapbox.api.example, here.api.example, tomtom.api.example, arcgis.api.example -Destination $name
           Copy-Item -Recurse skills -Destination $name
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
           Copy-Item "target/${{ matrix.target }}/release/atlasterm.exe" "dist/$name.exe"
@@ -187,7 +187,7 @@ jobs:
         run: |
           name="atlasterm-$GITHUB_REF_NAME-aarch64-linux-android"
           mkdir -p dist "$name"
-          cp target/aarch64-linux-android/release/atlasterm README.md LICENSE CHANGELOG.md mapbox.api.example "$name/"
+          cp target/aarch64-linux-android/release/atlasterm README.md LICENSE CHANGELOG.md mapbox.api.example here.api.example tomtom.api.example arcgis.api.example "$name/"
           cp -R skills "$name/"
           tar -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
@@ -229,7 +229,7 @@ jobs:
             echo "- Windows: \`.zip\` and portable \`.exe\` for x86-64 (and ARM64 when listed)."
             echo "- Android (Termux): \`.tar.gz\` for ARM64 (Android 7.0 or later)."
             echo
-            echo "Verify downloads with \`sha256sum -c SHA256SUMS\`. A Mapbox access token is required; see the README."
+            echo "Verify downloads with \`sha256sum -c SHA256SUMS\`. The credentials of a map service (Mapbox, HERE, TomTom or Esri) are required; see the README."
           } > notes.md
           cat notes.md
       - name: Create the GitHub release

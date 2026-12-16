@@ -2,11 +2,13 @@
 //! Persistent tile cache.
 //!
 //! Each tile is one file, `<root>/<source>/<z>/<x>/<y>.tile`, holding a small
-//! header (fetch time and lifetime) followed by the image bytes exactly as
-//! Mapbox sent them. Lifetimes honour the `Cache-Control: max-age` of the
-//! response (12 hours for Static Tiles) and the configured maximum, so tiles
-//! are never kept longer than Mapbox allows. Total size is bounded: the
-//! least recently fetched tiles are removed first.
+//! header (fetch time and lifetime) followed by the tile's bytes exactly as
+//! the map service sent them. Lifetimes honour the `Cache-Control: max-age`
+//! of the response (12 hours for Mapbox's tiles, 24 for HERE's and
+//! TomTom's) and the configured maximum, so tiles are never kept longer
+//! than the service allows; a tile whose response gives no lifetime is not
+//! kept. Total size is bounded: the least recently fetched tiles are
+//! removed first.
 
 use crate::map::projection::TileId;
 use crate::storage::write_atomic;
@@ -78,9 +80,12 @@ impl DiskCache {
         }
     }
 
-    /// Stores a tile. `server_max_age` comes from the response headers.
+    /// Stores a tile for as long as its response allows (`server_max_age`,
+    /// from the cache headers) and no longer than the configured maximum.
+    /// A response that says nothing about caching is not kept: the map
+    /// services allow what their headers allow.
     pub fn put(&self, source: &str, id: TileId, bytes: &[u8], server_max_age: Option<u64>) -> io::Result<()> {
-        let lifetime = server_max_age.map_or(self.max_age.as_secs(), |s| s.min(self.max_age.as_secs()));
+        let lifetime = server_max_age.unwrap_or(0).min(self.max_age.as_secs());
         if lifetime == 0 {
             return Ok(());
         }
@@ -229,8 +234,9 @@ mod tests {
     fn honours_lifetimes() {
         let dir = tempfile::tempdir().unwrap();
         let c = cache(dir.path(), 1 << 20);
-        // A response forbidding caching is not stored.
+        // A response forbidding caching, or silent about it, is not stored.
         c.put("s", ID, b"x", Some(0)).unwrap();
+        c.put("s", ID, b"x", None).unwrap();
         assert!(!c.path_for("s", ID).exists());
         // Expired entries are removed on access.
         let mut data = Vec::new();

@@ -29,7 +29,12 @@ const BORDEAUX: LatLon = LatLon { lat: 44.8378, lon: -0.5792 };
 fn app(dir: &tempfile::TempDir, client: MapboxClient) -> (App, UnboundedReceiver<AppEvent>) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let notify: Notify<TileImage> = Arc::new(|_| {});
-    let tiles = TileManager::new(None, None, TileSource { style: "mapbox/streets-v12".into(), hidpi: false }, notify);
+    let tiles = TileManager::new(
+        None,
+        None,
+        TileSource::new(atlasterm::api::ServiceKind::Mapbox, "mapbox/streets-v12", false, "en"),
+        notify,
+    );
     let vector_notify: Notify<VectorTile> = Arc::new(|_| {});
     let vectors = TileManager::new(None, None, VectorSource::streets(), vector_notify);
     let caps = TerminalCaps {
@@ -48,7 +53,12 @@ fn app(dir: &tempfile::TempDir, client: MapboxClient) -> (App, UnboundedReceiver
         config,
         overridden: Vec::new(),
         config_path: dir.path().join("config.toml"),
-        client: Some(client),
+        client: Some(client.into()),
+        // No key file is read, not even the project's.
+        credential_files: atlasterm::api::ServiceKind::ALL
+            .iter()
+            .map(|kind| (*kind, dir.path().join(format!("absent-{}", kind.credentials_file()))))
+            .collect(),
         map,
         favorites: FavoritesStore::load(dir.path().join("favorites.json")).map_err(|e| e.to_string()),
         tx,
