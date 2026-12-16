@@ -4,7 +4,7 @@ All notable changes to AtlasTerm are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-16
 
 ### Added
 
@@ -247,6 +247,7 @@ First release, by Cycl0o0.
   and a release workflow producing archives, Debian and RPM packages, a
   universal macOS binary, Windows executables and checksums.
 
+[1.0.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v1.0.0
 [0.5.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Cycl0o0/atlasterm/releases/tag/v0.3.0

@@ -5,7 +5,7 @@ license: AGPL-3.0-only
 compatibility: Requires the atlasterm command (https://github.com/Cycl0o0/atlasterm) and network access. Searches, addresses and businesses need the credentials of a map service (Mapbox, HERE, TomTom or Esri); public transport, routes between coordinates, links and favorites do not.
 metadata:
   author: Cycl0o0
-  version: "0.5.0"
+  version: "1.0.0"
 ---
 
 # AtlasTerm
